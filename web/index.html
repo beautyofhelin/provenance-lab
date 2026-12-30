@@ -75,7 +75,7 @@
           <div class="passport-story-col">
             <div class="passport-meta">
               <span id="verdict-eco-pill" class="reg-tag">NPM</span>
-              <span id="verdict-pkg-title" class="pkg-name-inline">react@19.3.1</span>
+              <span id="verdict-pkg-title" class="pkg-name-inline"></span>
               <span id="yanked-pill" class="yanked-pill hidden">Yanked release</span>
               <span id="verdict-timing" class="mono muted tiny"></span>
             </div>
@@ -111,7 +111,7 @@
             <div class="mini-links">
               <button type="button" id="copy-link-btn" class="link-btn">Copy link</button>
               <button type="button" id="copy-cli-btn" class="link-btn">Copy CLI</button>
-              <a id="registry-ext-link" class="link-btn" href="https://www.npmjs.com/package/react/v/19.3.1" target="_blank" rel="noopener noreferrer">Registry ↗</a>
+              <a id="registry-ext-link" class="link-btn" target="_blank" rel="noopener noreferrer">Registry ↗</a>
             </div>
           </div>
         </div>
@@ -325,7 +325,7 @@
             <li><strong>Official <code>pypi-attestations</code>:</strong> 7/7 matched on valid and tampered <code>sigstore@4.6.0</code> wheels and proofs.</li>
             <li><strong>Official <code>sigstore-js</code>:</strong> 7/8 matched on valid + 7 tamper modes. The 1 expected difference: <code>sigstore-js</code> does not compare npm's SHA-512 DSSE subject against tarball bytes (npm does that separately), while Provenance Lab checks it directly.</li>
             <li><strong>Official <code>sigstore-conformance</code> (DSSE &amp; Rekor v2):</strong> <strong>16/16 matched</strong> on all applicable keyless Fulcio DSSE cases (including Rekor v2 Ed25519 checkpoints, <code>hashedrekord/v0.0.2</code> SHA-256 &amp; SHA-384, P-384 ephemeral keys, and <strong>RFC 3161 TSA timestamps</strong>). Out of 80 total suite directories, 63 non-DSSE <code>messageSignature</code> blob cases and 1 malformed-JSON fixture are excluded.</li>
-            <li><strong>Offline CI suite (<code>npm test</code>):</strong> 27/27 offline fixture, regression & fuzz tests pass with network access disabled.</li>
+            <li><strong>Offline CI suite (<code>npm test</code>):</strong> 31/31 offline fixture, regression & fuzz tests pass with network access disabled.</li>
           </ul>
         </article>
 
@@ -335,7 +335,7 @@
           <pre class="code-box"><code>node cli/provenance-lab.mjs npm react@19.3.1
 node cli/provenance-lab.mjs pypi sigstore@4.6.0
 node cli/provenance-lab.mjs npm vite@8.4.6 --tamper tarball
-npm test             # 27 offline fixture & fuzz tests
+npm test             # 31 offline fixture & fuzz tests
 npm run refresh-trust # refresh bundled keys</code></pre>
         </article>
 

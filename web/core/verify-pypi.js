@@ -1,3 +1,5 @@
+import { LookupError, parsePackageSpec, validatePackage } from "./validate-package.js";
+import { fetchWithSignal } from "./net.js";
 // Complete cryptographic provenance verifier for PyPI packages (PEP 740).
 // Works in both browser and Node.js CLI.
 
@@ -27,17 +29,7 @@ const LARGE_WHEEL_LIMIT_BYTES = 50 * 1024 * 1024;
 const PYPI_DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json";
 
 export function parsePypiSpec(input) {
-  const raw = (input || "").trim();
-  if (!raw) throw new Error("Enter a PyPI package name (for example: sigstore@4.6.0 or packaging)");
-  const eqIdx = raw.indexOf("==");
-  if (eqIdx !== -1) {
-    return { name: raw.slice(0, eqIdx).trim(), version: raw.slice(eqIdx + 2).trim() || "latest" };
-  }
-  const atIdx = raw.indexOf("@");
-  if (atIdx !== -1) {
-    return { name: raw.slice(0, atIdx).trim(), version: raw.slice(atIdx + 1).trim() || "latest" };
-  }
-  return { name: raw, version: "latest" };
+  return parsePackageSpec("pypi", input);
 }
 
 function applyTamperToPypiAttestation(att, tamperTarget) {
@@ -89,6 +81,8 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     preloaded = null,
   } = opts;
 
+  validatePackage("pypi", name, version);
+  const fetch = opts.signal ? fetchWithSignal(opts.signal) : globalThis.fetch.bind(globalThis);
   const trust = opts.trust || (await loadTrustRoots());
   const startedAt = Date.now();
 
@@ -102,12 +96,18 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     try {
       res = await fetch(url, { headers: { Accept: "application/json" } });
     } catch (e) {
-      throw new Error("Network error fetching PyPI metadata: " + e.message);
+      if (e?.name === "AbortError") throw e;
+      throw new LookupError("network", "Couldn't check PyPI right now. Check your connection and try again.");
     }
-    if (res.status === 404) throw new Error("Could not find '" + name + (version !== "latest" ? "@" + version : "") + "' on PyPI. Check the package spelling or version number.");
-    if (res.status === 429) throw new Error("Rate limited (HTTP 429) by PyPI. Try again shortly.");
-    if (!res.ok) throw new Error("HTTP " + res.status + " fetching PyPI metadata");
-    meta = await res.json();
+    if (res.status === 404) throw new LookupError("not_found", "Could not find '" + name + (version !== "latest" ? "@" + version : "") + "' on PyPI. Check the package spelling or version number.");
+    if (res.status === 429) throw new LookupError("network", "Couldn't check PyPI right now: the registry is limiting requests (HTTP 429). Try again shortly.");
+    if (!res.ok) throw new LookupError("network", "Couldn't check PyPI right now: the registry returned HTTP " + res.status + ".");
+    try {
+      meta = await res.json();
+    } catch (e) {
+      if (e?.name === "AbortError") throw e;
+      throw new LookupError("network", "Couldn't check PyPI right now: the registry response could not be read.");
+    }
   }
 
   const resolvedName = meta.info?.name || name;
@@ -124,7 +124,7 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
   }));
 
   if (files.length === 0) {
-    throw new Error("No release files found on PyPI for " + resolvedName + " " + resolvedVersion);
+    throw new LookupError("not_found", "No release files found on PyPI for " + resolvedName + " " + resolvedVersion);
   }
 
   const selectedFile =

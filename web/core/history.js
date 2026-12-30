@@ -8,7 +8,7 @@ import { verifyDsseSignature } from "./dsse.js";
 import { verifyRekorEntry } from "./rekor.js";
 import { verifyRfc3161Timestamp } from "./tsa.js";
 import { loadTrustRoots } from "./trust-loader.js";
-import { politeFetch, createRateLimiter } from "./net.js";
+import { politeFetch, createRateLimiter, abortError } from "./net.js";
 
 function encodeNpmName(name) {
   return name.startsWith("@") ? "@" + encodeURIComponent(name.slice(1)).replace(/%2F/gi, "%2F") : encodeURIComponent(name);
@@ -47,16 +47,17 @@ async function verifyBundleLight(dsseEnvelope, certBytesList, tlogEntry, rfc3161
   }
 }
 
-export async function fetchProvenanceHistory(ecosystem, name, maxReleases = 14) {
+export async function fetchProvenanceHistory(ecosystem, name, maxReleases = 14, { signal } = {}) {
   const trust = await loadTrustRoots();
-  if (ecosystem === "npm") return fetchNpmHistory(name, maxReleases, trust.trustedRoot);
-  if (ecosystem === "pypi") return fetchPypiHistory(name, maxReleases, trust.trustedRoot);
+  if (signal?.aborted) throw abortError();
+  if (ecosystem === "npm") return fetchNpmHistory(name, maxReleases, trust.trustedRoot, signal);
+  if (ecosystem === "pypi") return fetchPypiHistory(name, maxReleases, trust.trustedRoot, signal);
   throw new Error("Unsupported ecosystem: " + ecosystem);
 }
 
-async function fetchNpmHistory(name, maxReleases, trustedRoot) {
+async function fetchNpmHistory(name, maxReleases, trustedRoot, signal) {
   const url = "https://registry.npmjs.org/" + encodeNpmName(name);
-  const res = await politeFetch(url, { headers: { Accept: "application/json" } });
+  const res = await politeFetch(url, { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!res.ok) throw new Error("Could not load npm release history (HTTP " + res.status + ")");
   const doc = await res.json();
 
@@ -86,7 +87,7 @@ async function fetchNpmHistory(name, maxReleases, trustedRoot) {
 
         if (attestUrl) {
           try {
-            const aRes = await politeFetch(attestUrl, { headers: { Accept: "application/json" } });
+            const aRes = await politeFetch(attestUrl, { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) });
             if (aRes.ok) {
               const aJson = await aRes.json();
               const list = aJson.attestations || [];
@@ -145,9 +146,9 @@ async function fetchNpmHistory(name, maxReleases, trustedRoot) {
   return analyzeHistory("npm", name, allVersions.length, rows);
 }
 
-async function fetchPypiHistory(name, maxReleases, trustedRoot) {
+async function fetchPypiHistory(name, maxReleases, trustedRoot, signal) {
   const url = "https://pypi.org/pypi/" + encodeURIComponent(name) + "/json";
-  const res = await politeFetch(url, { headers: { Accept: "application/json" } });
+  const res = await politeFetch(url, { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!res.ok) throw new Error("Could not load PyPI release history (HTTP " + res.status + ")");
   const doc = await res.json();
 
@@ -184,7 +185,7 @@ async function fetchPypiHistory(name, maxReleases, trustedRoot) {
         let workflow = null;
         let issuer = null;
         try {
-          const pRes = await politeFetch(provUrl, { headers: { Accept: "application/vnd.pypi.integrity.v1+json, application/json" } });
+          const pRes = await politeFetch(provUrl, { headers: { Accept: "application/vnd.pypi.integrity.v1+json, application/json" }, ...(signal ? { signal } : {}) });
           if (pRes.ok) {
             const pJson = await pRes.json();
             const b0 = pJson.attestation_bundles?.[0];

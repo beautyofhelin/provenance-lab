@@ -4,6 +4,7 @@
 import { verifyNpmPackage, parseNpmSpec } from "./core/verify-npm.js";
 import { verifyPypiPackage, parsePypiSpec } from "./core/verify-pypi.js";
 import { fetchProvenanceHistory } from "./core/history.js";
+import { parsePackageSpec } from "./core/validate-package.js";
 import { parseDependencyFile } from "./core/lockfile.js";
 import { loadTrustRoots } from "./core/trust-loader.js";
 import { formatBytes, formatShortHex } from "./core/crypto-utils.js";
@@ -130,62 +131,185 @@ function setEcosystem(eco) {
 }
 
 function updateHash(eco, spec) {
-  const target = "#" + eco + "/" + spec;
+  const target = "#" + eco + "/" + encodeURIComponent(spec).replace(/%40/gi, "@").replace(/%2F/gi, "/");
   if (location.hash !== target) history.replaceState(null, "", target);
 }
 
 function parseHash() {
-  const h = (location.hash || "").replace(/^#/, "");
+  let h = (location.hash || "").replace(/^#/, "");
   if (!h) return null;
   if (h === "survey") return { view: "survey" };
   const slash = h.indexOf("/");
   if (slash === -1) return null;
   const eco = h.slice(0, slash).toLowerCase();
-  const spec = decodeURIComponent(h.slice(slash + 1));
+  let spec;
+  try { spec = decodeURIComponent(h.slice(slash + 1)); } catch { spec = h.slice(slash + 1); }
   if ((eco === "npm" || eco === "pypi") && spec) return { eco, spec };
   return null;
 }
 
 // ---------- Verification Runner ----------
-async function runVerification({ reuseCache = false } = {}) {
-  $("error-box").classList.add("hidden");
-  $("verify-btn").disabled = true;
+let checkToken = 0;
+let checkController = null;
+let checking = false;
+let historyToken = 0;
+let historyController = null;
 
-  const stamp = $("passport-stamp");
-  stamp.className = "stamp stamp-loading";
-  $("stamp-kicker").textContent = "CHECKING";
-  $("stamp-word").textContent = "…";
-  $("plain-answer").textContent = state.tamperActive ? "Re-checking with 1 bit flipped…" : "Checking where this file was built…";
+const DEFAULT_HISTORY_SCOPE = "Compares recent versions chronologically by release line and <strong>cryptographically verifies</strong> each published bundle (DSSE + Fulcio + Rekor; file download skipped for speed).";
+
+function clearHash() {
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+}
+
+function setResultControls(enabled) {
+  for (const id of ["tamper-one-byte-btn", "tamper-target-select", "copy-link-btn", "copy-cli-btn", "load-history-btn", "pypi-file-select"]) {
+    $(id).disabled = !enabled;
+  }
+  document.querySelector(".passport-tamper-col").classList.toggle("hidden", !enabled);
+}
+
+function clearHistory() {
+  historyToken++;
+  historyController?.abort();
+  historyController = null;
+  $("history-notices").innerHTML = "";
+  $("history-list").innerHTML = "";
+  $("history-scope").innerHTML = DEFAULT_HISTORY_SCOPE;
+  $("load-history-btn").textContent = "Check recent releases";
+}
+
+function clearResultView({ keepHistory = false } = {}) {
+  if (!keepHistory) clearHistory();
+  for (const id of [
+    "verdict-pkg-title", "verdict-timing", "plain-links", "repo-comparison-bar",
+    "proof-thread", "detail-step-num", "detail-step-title", "detail-step-badge",
+    "detail-plain-explain", "detail-body", "publish-att-badge", "publish-att-details",
+    "hex-microscope", "pypi-file-select", "pypi-drop-filename",
+  ]) {
+    $(id).innerHTML = "";
+  }
+  for (const id of ["yanked-pill", "repo-comparison-bar", "hex-microscope", "pypi-file-picker-row", "pypi-drop-card", "publish-att-box"]) {
+    $(id).classList.add("hidden");
+  }
+  $("repo-comparison-bar").className = "repo-comp-bar hidden";
+  $("yanked-pill").removeAttribute("title");
+  $("publish-att-badge").className = "badge";
+  $("detail-step-badge").className = "badge";
+  $("registry-ext-link").removeAttribute("href");
+  $("copy-link-btn").textContent = "Copy link";
+  $("copy-cli-btn").textContent = "Copy CLI";
+  $("tamper-one-byte-btn").classList.remove("active");
+  $("tamper-btn-label").textContent = "Change one byte";
+  document.querySelector(".thread-section").classList.add("hidden");
+  document.querySelector(".deep-grid").classList.add("hidden");
+  $("history-box").classList.add("hidden");
+  $("passport").className = "passport has-no-result";
+  setResultControls(false);
+}
+
+function showEmptyState(kind, kicker, word, message) {
+  $("passport-stamp").className = "stamp stamp-" + kind;
+  $("stamp-kicker").textContent = kicker;
+  $("stamp-word").textContent = word;
+  $("plain-answer").textContent = message;
+  $("passport").setAttribute("aria-busy", String(kind === "loading"));
+}
+
+function cancelCheck() {
+  checkToken++;
+  checkController?.abort();
+  checkController = null;
+  checking = false;
+  state.result = null;
+  state.orderedSteps = [];
+  state.selectedStepId = null;
+  state.tamperActive = false;
+  clearResultView();
+  clearHash();
+  $("error-box").textContent = "";
+  $("error-box").classList.add("hidden");
+  return checkToken;
+}
+
+async function runVerification({ reuseCache = false } = {}) {
+  const previous = reuseCache ? state.result : null;
+  if (reuseCache && (!previous || checking)) return;
+
+  const ecosystem = state.ecosystem;
+  const input = state.spec;
+  if (previous && previous.ecosystem !== ecosystem) return;
 
   if (!reuseCache) {
-    $("history-notices").innerHTML = "";
-    $("history-list").innerHTML = "";
+    $("tamper-target-select").value = "tarball";
+    state.tamperTarget = "tarball";
+    $("pypi-local-file-input").value = "";
   }
 
-  try {
-    const tamper = state.tamperActive ? state.tamperTarget : null;
-    const preloaded = reuseCache && state.result?._cached ? state.result._cached : null;
+  // Capture the same package's cached data before clearing the previous view.
+  const preloaded = previous?._cached || null;
+  const tamper = reuseCache && state.tamperActive ? state.tamperTarget : null;
+  const pypiFilename = state.pypiFilename;
+  const localFileBytes = state.pypiLocalBytes;
 
+  if (!reuseCache) {
+    cancelCheck();
+  } else {
+    checkToken++;
+    checkController?.abort();
+    // Stop an unfinished history request; the user can load it again.
+    if (historyController) clearHistory();
+  }
+  const token = checkToken;
+  const controller = new AbortController();
+  checkController = controller;
+  const isCurrent = () => token === checkToken && !controller.signal.aborted;
+
+  // A new result is rendered only onto an empty view.
+  clearResultView({ keepHistory: reuseCache });
+  state.result = null;
+  state.orderedSteps = [];
+  state.selectedStepId = null;
+  state.tamperActive = Boolean(tamper);
+  $("error-box").textContent = "";
+  $("error-box").classList.add("hidden");
+  clearHash();
+  $("verify-btn").disabled = false;
+  $("verdict-eco-pill").textContent = ecosystem === "pypi" ? "PYPI" : "NPM";
+
+  let parsed;
+  try {
+    parsed = parsePackageSpec(ecosystem, input);
+  } catch (err) {
+    checking = false;
+    checkController = null;
+    state.tamperActive = false;
+    $("error-box").textContent = err.message;
+    $("error-box").classList.remove("hidden");
+    showEmptyState("no_attestation", "INPUT", err.code === "invalid_version" ? "Invalid version" : "Invalid name", err.message);
+    return;
+  }
+
+  checking = true;
+  $("verdict-pkg-title").textContent = parsed.version === "latest" ? parsed.name : parsed.name + "@" + parsed.version;
+  showEmptyState("loading", "CHECKING", "…", tamper ? "Re-checking with 1 bit flipped…" : "Checking where this file was built…");
+
+  try {
     let res;
-    if (state.ecosystem === "npm") {
-      const parsed = parseNpmSpec(state.spec);
-      res = await verifyNpmPackage(parsed, { tamper, preloaded });
+    if (ecosystem === "npm") {
+      res = await verifyNpmPackage(parsed, { tamper, preloaded, signal: controller.signal });
     } else {
-      const parsed = parsePypiSpec(state.spec);
       res = await verifyPypiPackage(parsed, {
         tamper,
-        filename: state.pypiFilename,
-        localFileBytes: state.pypiLocalBytes,
-        preloaded: reuseCache && !state.pypiFilename ? preloaded : null,
+        filename: pypiFilename,
+        localFileBytes,
+        preloaded: reuseCache && !pypiFilename ? preloaded : null,
+        signal: controller.signal,
       });
     }
+    if (!isCurrent()) return;
 
-    state.result = res;
-    state.spec = res.name + "@" + res.version;
-    $("pkg-input").value = state.spec;
-    updateHash(res.ecosystem, state.spec);
+    clearResultView({ keepHistory: reuseCache });
 
-    // Build unified orderedSteps (1..N) used EVERYWHERE!
     const order = getUnifiedOrder(res.ecosystem);
     const byId = new Map(res.steps.map((s) => [s.id, s]));
     state.orderedSteps = order
@@ -197,22 +321,50 @@ async function runVerification({ reuseCache = false } = {}) {
         meta: STEP_META[s.id] || { short: s.title, title: s.title, plain: s.summary },
       }));
 
+    state.result = res;
+    state.spec = res.name + "@" + res.version;
+    $("pkg-input").value = state.spec;
+    updateHash(res.ecosystem, state.spec);
+
     const firstFail = state.orderedSteps.find((s) => s.status === "failed");
     state.selectedStepId = firstFail ? firstFail.id : state.orderedSteps[0]?.id;
+
+    $("passport").setAttribute("aria-busy", "false");
+    document.querySelector(".thread-section").classList.remove("hidden");
+    document.querySelector(".deep-grid").classList.remove("hidden");
+    $("history-box").classList.remove("hidden");
+    setResultControls(true);
 
     renderPassport(res);
     renderProofThread(state.orderedSteps);
     renderStepDetail(res, state.selectedStepId);
     renderPublishAttestation(res);
   } catch (err) {
-    $("error-box").textContent = err.message || String(err);
+    if (!isCurrent()) return;
+    clearResultView();
+    state.result = null;
+    state.orderedSteps = [];
+    state.selectedStepId = null;
+    state.tamperActive = false;
+    clearHash();
+
+    $("verdict-eco-pill").textContent = ecosystem === "pypi" ? "PYPI" : "NPM";
+    $("verdict-pkg-title").textContent = parsed.version === "latest" ? parsed.name : parsed.name + "@" + parsed.version;
+    const message = err?.message || "Couldn't check this package.";
+    $("error-box").textContent = message;
     $("error-box").classList.remove("hidden");
-    stamp.className = "stamp stamp-failed";
-    $("stamp-kicker").textContent = "ERROR";
-    $("stamp-word").textContent = "Not found";
-    $("plain-answer").textContent = err.message || "Could not verify package.";
+    if (err?.code === "not_found") {
+      showEmptyState("no_attestation", "LOOKUP", "Not found", message);
+    } else if (err?.code === "invalid_name" || err?.code === "invalid_version") {
+      showEmptyState("no_attestation", "INPUT", err.code === "invalid_version" ? "Invalid version" : "Invalid name", message);
+    } else {
+      showEmptyState("partial", "NOT CHECKED", "Couldn't check", message);
+    }
   } finally {
-    $("verify-btn").disabled = false;
+    if (token === checkToken) {
+      checking = false;
+      $("verify-btn").disabled = false;
+    }
   }
 }
 
@@ -283,7 +435,7 @@ function renderPassport(res) {
 
   $("verdict-eco-pill").textContent = res.ecosystem.toUpperCase();
   $("verdict-pkg-title").textContent = res.name + "@" + res.version;
-  $("verdict-timing").textContent = res.elapsedMs + " ms · verified in browser";
+  $("verdict-timing").textContent = res.elapsedMs + (res.overallStatus === "verified" ? " ms · verified in browser" : " ms · checked in browser");
   $("yanked-pill").classList.toggle("hidden", !res.yanked);
   if (res.yanked && res.yankedReason) $("yanked-pill").title = res.yankedReason;
 
@@ -541,7 +693,16 @@ function renderPublishAttestation(res) {
 
 // ---------- Release Provenance History (Feature A) ----------
 async function handleLoadHistory() {
-  if (!state.result) return;
+  if (!state.result || checking) return;
+  const owner = state.result;
+  historyController?.abort();
+  const controller = new AbortController();
+  historyController = controller;
+  const token = ++historyToken;
+  const isCurrent = () =>
+    token === historyToken && !controller.signal.aborted &&
+    state.result?.ecosystem === owner.ecosystem && state.result?.name === owner.name;
+
   const btn = $("load-history-btn");
   btn.disabled = true;
   btn.textContent = "Loading…";
@@ -549,7 +710,8 @@ async function handleLoadHistory() {
   $("history-list").innerHTML = '<p class="muted small">Fetching recent releases…</p>';
 
   try {
-    const hist = await fetchProvenanceHistory(state.result.ecosystem, state.result.name, 14);
+    const hist = await fetchProvenanceHistory(owner.ecosystem, owner.name, 14, { signal: controller.signal });
+    if (!isCurrent()) return;
     const scopeEl = $("history-scope");
     if (scopeEl) {
       scopeEl.innerHTML =
@@ -590,7 +752,9 @@ async function handleLoadHistory() {
 
     $("history-list").querySelectorAll(".hist-pick").forEach((b) => {
       b.addEventListener("click", () => {
-        state.spec = state.result.name + "@" + b.dataset.ver;
+        if (token !== historyToken || !state.result || checking) return;
+        setEcosystem(owner.ecosystem);
+        state.spec = owner.name + "@" + b.dataset.ver;
         state.tamperActive = false;
         state.pypiFilename = null;
         state.pypiLocalBytes = null;
@@ -600,10 +764,15 @@ async function handleLoadHistory() {
       });
     });
   } catch (e) {
+    if (!isCurrent()) return;
+    $("history-notices").innerHTML = "";
     $("history-list").innerHTML = '<p class="muted small">Could not load history: ' + esc(e.message) + "</p>";
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Refresh releases";
+    if (token === historyToken) {
+      btn.disabled = !state.result || checking;
+      btn.textContent = "Refresh releases";
+    }
+    if (historyController === controller) historyController = null;
   }
 }
 
@@ -993,7 +1162,7 @@ async function loadTrustAndTesting() {
       statCard("800", "Packages surveyed (500 npm + 300 PyPI)") +
       statCard("35 / 35", "Agreement with npm audit signatures") +
       statCard("16 / 16", "sigstore-conformance (DSSE + Rekor v2)") +
-      statCard("27 / 27", "Offline CI fixture & fuzz tests");
+      statCard("31 / 31", "Offline CI fixture & fuzz tests");
   } catch { /* non-fatal */ }
 }
 
@@ -1005,6 +1174,16 @@ function wireEvents() {
 
   document.querySelectorAll(".eco-btn").forEach((b) => {
     b.addEventListener("click", () => {
+      if (b.dataset.eco !== state.ecosystem) {
+        setEcosystem(b.dataset.eco);
+        cancelCheck();
+        state.pypiFilename = null;
+        state.pypiLocalBytes = null;
+        $("tamper-target-select").value = "tarball";
+        state.tamperTarget = "tarball";
+        $("verdict-eco-pill").textContent = state.ecosystem === "pypi" ? "PYPI" : "NPM";
+        showEmptyState("no_attestation", "READY", "Ready", "Enter a package name and press Check to look it up on " + (state.ecosystem === "pypi" ? "PyPI" : "npm") + ".");
+      }
       setEcosystem(b.dataset.eco);
       $("pkg-input").placeholder = b.dataset.eco === "npm" ? "e.g. react@19.3.1, @sigstore/verify" : "e.g. sigstore@4.6.0, packaging@26.4";
     });
@@ -1013,10 +1192,12 @@ function wireEvents() {
   $("lookup-form").addEventListener("submit", (e) => {
     e.preventDefault();
     state.spec = $("pkg-input").value.trim();
+    $("tamper-target-select").value = "tarball";
+    state.tamperTarget = "tarball";
     state.tamperActive = false;
     state.pypiFilename = null;
     state.pypiLocalBytes = null;
-    runVerification();
+    return runVerification();
   });
 
   document.querySelectorAll(".ex-pill").forEach((p) => {
@@ -1032,17 +1213,20 @@ function wireEvents() {
   });
 
   $("tamper-one-byte-btn").addEventListener("click", () => {
+    if (checking || !state.result || state.result.ecosystem !== state.ecosystem) return;
     state.tamperTarget = $("tamper-target-select").value;
     state.tamperActive = !state.tamperActive;
-    runVerification({ reuseCache: true });
+    return runVerification({ reuseCache: true });
   });
 
   $("tamper-target-select").addEventListener("change", (e) => {
+    if (checking || !state.result || state.result.ecosystem !== state.ecosystem) return;
     state.tamperTarget = e.target.value;
     if (state.tamperActive) runVerification({ reuseCache: true });
   });
 
   $("pypi-file-select").addEventListener("change", (e) => {
+    if (checking || !state.result || state.result.ecosystem !== "pypi") return;
     state.pypiFilename = e.target.value;
     state.pypiLocalBytes = null;
     state.tamperActive = false;
@@ -1051,27 +1235,28 @@ function wireEvents() {
 
   $("pypi-local-file-input").addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
-    if (!f) return;
-    state.pypiLocalBytes = new Uint8Array(await f.arrayBuffer());
+    if (!f || checking || !state.result || state.result.ecosystem !== "pypi") return;
+    const token = checkToken;
+    let bytes;
+    try { bytes = new Uint8Array(await f.arrayBuffer()); } catch { return; }
+    if (token !== checkToken || checking || !state.result || state.result.ecosystem !== "pypi") return;
+    state.pypiLocalBytes = bytes;
     state.tamperActive = false;
     runVerification({ reuseCache: true });
   });
 
-  $("copy-link-btn").addEventListener("click", async () => {
+  const copyCurrent = async (id, label, getText) => {
+    if (checking || !state.result) return;
+    const token = checkToken;
     try {
-      await navigator.clipboard.writeText(location.href);
-      $("copy-link-btn").textContent = "Copied!";
-      setTimeout(() => ($("copy-link-btn").textContent = "Copy link"), 1400);
+      await navigator.clipboard.writeText(getText(state.result));
+      if (token !== checkToken || !state.result) return;
+      $(id).textContent = "Copied!";
+      setTimeout(() => { if (token === checkToken) $(id).textContent = label; }, 1400);
     } catch { /* ignore */ }
-  });
-
-  $("copy-cli-btn").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText("node cli/provenance-lab.mjs " + state.ecosystem + " " + state.spec);
-      $("copy-cli-btn").textContent = "Copied!";
-      setTimeout(() => ($("copy-cli-btn").textContent = "Copy CLI"), 1400);
-    } catch { /* ignore */ }
-  });
+  };
+  $("copy-link-btn").addEventListener("click", () => copyCurrent("copy-link-btn", "Copy link", () => location.href));
+  $("copy-cli-btn").addEventListener("click", () => copyCurrent("copy-cli-btn", "Copy CLI", (r) => "node cli/provenance-lab.mjs " + r.ecosystem + " '" + r.name + "@" + r.version + "'"));
 
   $("load-history-btn").addEventListener("click", handleLoadHistory);
 
@@ -1152,10 +1337,12 @@ function wireEvents() {
   window.addEventListener("hashchange", () => {
     const h = parseHash();
     if (h?.view === "survey") { switchView("survey"); return; }
-    if (h && (h.eco !== state.ecosystem || h.spec !== state.spec)) {
+    if (h && (checking || h.eco !== state.ecosystem || h.spec !== state.spec)) {
       setEcosystem(h.eco);
       state.spec = h.spec;
       state.tamperActive = false;
+      state.pypiFilename = null;
+      state.pypiLocalBytes = null;
       $("pkg-input").value = h.spec;
       switchView("inspect");
       runVerification();

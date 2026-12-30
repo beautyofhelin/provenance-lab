@@ -19,7 +19,7 @@ node cli/provenance-lab.mjs npm react@19.3.1
 node cli/provenance-lab.mjs pypi sigstore@4.6.0
 node cli/provenance-lab.mjs npm vite@8.4.6 --tamper tarball
 
-# Run the offline CI suite (27 fixture, regression & fuzz tests — no network)
+# Run the offline CI suite (31 fixture, regression & fuzz tests — no network)
 npm test
 
 # Refresh bundled npm keys and Sigstore TUF trusted root
@@ -58,7 +58,7 @@ Saved in `docs/conformance-report.json` and `docs/verification-comparison.json`:
 - **Official `pypi-attestations`:** **7/7 matched (100%)** on valid + 6 tampered modes of `sigstore@4.6.0`.
 - **Official `sigstore-js`:** **7/8 matched** on valid + 7 tampered modes of `react@19.3.1` (the 1 expected difference: `sigstore-js` does not compare npm's SHA-512 DSSE subject digest against tarball bytes, while Provenance Lab checks it directly).
 - **Official `npm audit signatures` (npm CLI v11.21.2, `--ignore-scripts`):** **35/35 agreed, 0 disagreements** (13 SLSA verified, 22 registry-signed only).
-- **Offline CI suite (`npm test`):** **27/27 passed** with network access disabled (fixtures, chronological parallel-line history regressions, Rekor shard-vs-global index, all 5 RFC 3161 TSA failure modes, HTTP 429 retry/backoff, and 200+ malformed DER/X.509/TSA/JSON/lockfile fuzz inputs). Runs automatically in `.github/workflows/test.yml`.
+- **Offline CI suite (`npm test`):** **31/31 passed** with network access disabled (fixtures, chronological parallel-line history regressions, Rekor shard-vs-global index, all 5 RFC 3161 TSA failure modes, HTTP 429 retry/backoff, clearing results between lookups, input validation, cancelled overlapping checks, and 200+ malformed DER/X.509/TSA/JSON/lockfile fuzz inputs). Runs automatically in `.github/workflows/test.yml`.
 
 ---
 

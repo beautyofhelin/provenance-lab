@@ -12,11 +12,28 @@ export function parseRetryAfterMs(headerVal) {
   return null;
 }
 
+export function abortError() {
+  const e = new Error("This check was cancelled.");
+  e.name = "AbortError";
+  return e;
+}
+
+export function fetchWithSignal(signal) {
+  return async (url, options = {}) => {
+    if (signal?.aborted) throw abortError();
+    const res = await globalThis.fetch(url, signal ? { ...options, signal } : options);
+    if (signal?.aborted) throw abortError();
+    return res;
+  };
+}
+
 export async function politeFetch(url, options = {}, { maxRetries = 3, baseDelayMs = 450, fetchImpl = globalThis.fetch, sleepImpl } = {}) {
   const sleep = sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
   let attempt = 0;
   while (true) {
+    if (options.signal?.aborted) throw abortError();
     const res = await fetchImpl(url, options);
+    if (options.signal?.aborted) throw abortError();
     if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
       const retryAfter = parseRetryAfterMs(res.headers?.get?.("retry-after"));
       const delay = retryAfter != null ? retryAfter : Math.min(baseDelayMs * Math.pow(2, attempt), 8000);

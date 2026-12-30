@@ -2,6 +2,8 @@
 // Works identically in browsers and Node.js.
 
 import { derEcdsaToP1363 } from "./asn1.js";
+import { LookupError, parsePackageSpec, validatePackage } from "./validate-package.js";
+import { fetchWithSignal } from "./net.js";
 import {
   base64ToBytes,
   bytesEqual,
@@ -29,18 +31,7 @@ import {
 const LARGE_TARBALL_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB safety cap for browser memory
 
 export function parseNpmSpec(input) {
-  const raw = (input || "").trim();
-  if (!raw) throw new Error("Enter an npm package name (for example: react@19.3.1 or @babel/core@7.26.0)");
-  if (raw.startsWith("@")) {
-    const slashIdx = raw.indexOf("/");
-    if (slashIdx === -1) throw new Error("Scoped npm package must look like @scope/name");
-    const atIdx = raw.indexOf("@", slashIdx + 1);
-    if (atIdx === -1) return { name: raw, version: "latest" };
-    return { name: raw.slice(0, atIdx), version: raw.slice(atIdx + 1) || "latest" };
-  }
-  const atIdx = raw.indexOf("@");
-  if (atIdx === -1) return { name: raw, version: "latest" };
-  return { name: raw.slice(0, atIdx), version: raw.slice(atIdx + 1) || "latest" };
+  return parsePackageSpec("npm", input);
 }
 
 function encodeNpmNameForUrl(name) {
@@ -60,17 +51,23 @@ function decodePurl(purl) {
   }
 }
 
-async function fetchJsonWithErrors(url, label) {
+async function fetchJsonWithErrors(url, label, fetch = globalThis.fetch) {
   let res;
   try {
     res = await fetch(url, { headers: { Accept: "application/json" } });
   } catch (e) {
-    throw new Error("Network error fetching " + label + ": " + e.message);
+    if (e?.name === "AbortError") throw e;
+    throw new LookupError("network", "Couldn't check npm right now. Check your connection and try again.");
   }
   if (res.status === 404) return { notFound: true, status: 404, data: null };
-  if (res.status === 429) throw new Error("Rate limited (HTTP 429) by npm registry while fetching " + label + ". Try again in a moment.");
-  if (!res.ok) throw new Error("HTTP " + res.status + " fetching " + label);
-  return { notFound: false, status: res.status, data: await res.json() };
+  if (res.status === 429) throw new LookupError("network", "Couldn't check npm right now: the registry is limiting requests (HTTP 429). Try again in a moment.");
+  if (!res.ok) throw new LookupError("network", "Couldn't check npm right now: the registry returned HTTP " + res.status + " while fetching " + label + ".");
+  try {
+    return { notFound: false, status: res.status, data: await res.json() };
+  } catch (e) {
+    if (e?.name === "AbortError") throw e;
+    throw new LookupError("network", "Couldn't check npm right now: the registry response could not be read.");
+  }
 }
 
 function extractBundleCerts(vm) {
@@ -130,6 +127,8 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     : { ...specOrOpts, ...extraOpts };
 
   const { name, version = "latest", tamper = null, skipTarball = false, preloaded = null } = opts;
+  validatePackage("npm", name, version);
+  const fetch = opts.signal ? fetchWithSignal(opts.signal) : globalThis.fetch.bind(globalThis);
   const trust = opts.trust || (await loadTrustRoots());
   const startedAt = Date.now();
 
@@ -137,9 +136,9 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
   let meta = preloaded?.meta || null;
   if (!meta) {
     const metaUrl = "https://registry.npmjs.org/" + encodeNpmNameForUrl(name) + "/" + encodeURIComponent(version);
-    const metaRes = await fetchJsonWithErrors(metaUrl, "npm package metadata");
+    const metaRes = await fetchJsonWithErrors(metaUrl, "npm package metadata", fetch);
     if (metaRes.notFound) {
-      throw new Error("Could not find '" + name + "@" + version + "' on npm. Check the spelling, or note that private scoped packages cannot be read without registry auth.");
+      throw new LookupError("not_found", "Could not find '" + name + "@" + version + "' on npm. Check the spelling, or note that private scoped packages cannot be read without registry auth.");
     }
     meta = metaRes.data;
   }
@@ -319,7 +318,7 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
 
   if (!attestationsData && attestationsUrl) {
     try {
-      const aRes = await fetchJsonWithErrors(attestationsUrl, "npm attestations");
+      const aRes = await fetchJsonWithErrors(attestationsUrl, "npm attestations", fetch);
       if (!aRes.notFound) attestationsData = aRes.data;
     } catch (e) {
       attestationFetchError = e.message;

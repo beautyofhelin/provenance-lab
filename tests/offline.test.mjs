@@ -410,6 +410,9 @@ await test("RFC 3161 regression: TSA certificate missing id-kp-timeStamping EKU 
   assert.equal(res.reason.includes("id-kp-timeStamping"), true, "Must reject missing EKU, got: " + res.reason);
 });
 
+const { registerLookupTests } = await import("./lookup-ui.mjs");
+await registerLookupTests(test);
+
 const passed = results.filter((r) => r.ok).length;
 const failed = results.filter((r) => !r.ok).length;
 console.log("\nOffline summary: " + passed + "/" + results.length + " passed, " + failed + " failed.\n");
