@@ -102,7 +102,7 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     } catch (e) {
       throw new Error("Network error fetching PyPI metadata: " + e.message);
     }
-    if (res.status === 404) throw new Error("Package or version not found on PyPI: " + name + (version !== "latest" ? "@" + version : ""));
+    if (res.status === 404) throw new Error("Could not find '" + name + (version !== "latest" ? "@" + version : "") + "' on PyPI. Check the package spelling or version number.");
     if (res.status === 429) throw new Error("Rate limited (HTTP 429) by PyPI. Try again shortly.");
     if (!res.ok) throw new Error("HTTP " + res.status + " fetching PyPI metadata");
     meta = await res.json();
@@ -117,6 +117,8 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     size: u.size,
     sha256: u.digests?.sha256 || null,
     uploadTime: u.upload_time_iso_8601 || null,
+    yanked: Boolean(u.yanked),
+    yankedReason: u.yanked_reason || null,
   }));
 
   if (files.length === 0) {
@@ -363,8 +365,8 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
       steps.push({
         id: "fulcio_chain",
         number: 3,
-        title: "Fulcio certificate chain to Sigstore trusted root",
-        status: certChain.ok ? "verified" : "failed",
+        title: "Signing certificate links to Sigstore's public root",
+        status: certChain.ok ? "verified" : certChain.unknownRoot ? "not_checked" : "failed",
         summary: certChain.ok
           ? "Verified " + certChain.chain.length + "-cert chain to " + certChain.caUri + " (leaf valid at " + signingTime.toISOString() + ")."
           : certChain.reason,
@@ -411,8 +413,8 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     steps.push({
       id: "rekor_proof",
       number: 5,
-      title: "Rekor inclusion proof & signed checkpoint",
-      status: rekor.ok ? "verified" : "failed",
+      title: "Recorded in the public transparency log",
+      status: rekor.ok ? "verified" : rekor.unknownKey ? "not_checked" : "failed",
       summary: rekor.ok
         ? "Verified " + rekor.logVersion + " log entry #" + rekor.logIndex.toLocaleString() + " (" + (rekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
         : rekor.reason,
@@ -528,6 +530,9 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     fileUrl: selectedFile.url,
     provenanceUrl,
     hasAttestation,
+    attestationCount: (provData?.attestation_bundles || []).reduce((n, b) => n + (b.attestations?.length || 0), 0),
+    yanked: Boolean(meta.info?.yanked || selectedFile.yanked),
+    yankedReason: meta.info?.yanked_reason || selectedFile.yankedReason || null,
     corsBlocked,
     publisher,
     identity,

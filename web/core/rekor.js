@@ -5,6 +5,7 @@
 // - Entry-to-DSSE envelope binding check
 
 import { derEcdsaToP1363 } from "./asn1.js";
+import { buildDssePae } from "./dsse.js";
 import {
   base64ToBytes,
   bytesEqual,
@@ -16,6 +17,7 @@ import {
   hexToBytes,
   importPublicKeySpki,
   sha256,
+  sha384,
   utf8ToBytes,
 } from "./crypto-utils.js";
 
@@ -254,7 +256,7 @@ export async function verifyRekorEntryBinding(canonicalizedBodyBytes, dsseEnvelo
   }
 
   if (kind === "intoto") {
-    // intoto v0.0.2: spec.content.payloadHash.value (hex), spec.content.envelope.signatures[].sig (double-base64 or b64)
+    // intoto v0.0.2: spec.content.payloadHash.value (hex), spec.content.envelope.signatures[].sig (base64 or double-base64)
     const entryHash = spec.content?.payloadHash?.value?.toLowerCase();
     if (entryHash && entryHash !== payloadSha256Hex) {
       return { ok: false, reason: "Rekor intoto entry payloadHash does not match DSSE envelope payload" };
@@ -263,7 +265,33 @@ export async function verifyRekorEntryBinding(canonicalizedBodyBytes, dsseEnvelo
     if (!entryHash && !envHash) {
       return { ok: false, reason: "Rekor intoto entry missing payload hash" };
     }
+    const envSigs = (spec.content?.envelope?.signatures || []).map((s) => s.sig).filter(Boolean);
+    if (envSigs.length > 0) {
+      const sigMatch = dsseSigs.some((s) => envSigs.includes(s) || envSigs.includes(bytesToBase64(utf8ToBytes(s))));
+      if (!sigMatch) {
+        return { ok: false, reason: "Rekor intoto entry signature does not match DSSE envelope signature" };
+      }
+    }
     return { ok: true, kind: "intoto/" + (bodyObj.apiVersion || "0.0.2"), payloadSha256Hex };
+  }
+
+  if (kind === "hashedrekord") {
+    const hr2 = spec.hashedRekordV002;
+    if (hr2) {
+      const paeBytes = buildDssePae(dsseEnvelope.payloadType, payloadBytes);
+      const algName = hr2.data?.algorithm || "SHA2_256";
+      const paeDigestBytes = algName === "SHA2_384" ? await sha384(paeBytes) : await sha256(paeBytes);
+      const paeDigestHex = bytesToHex(paeDigestBytes);
+      const entryDigest = hr2.data?.digest ? bytesToHex(base64ToBytes(hr2.data.digest)) : null;
+      if (entryDigest !== paeDigestHex) {
+        return { ok: false, reason: "Rekor v2 hashedrekord digest does not match " + algName + "(DSSE PAE)" };
+      }
+      const entrySig = hr2.signature?.content || null;
+      if (!entrySig || !dsseSigs.includes(entrySig)) {
+        return { ok: false, reason: "Rekor v2 hashedrekord signature does not match DSSE envelope signature" };
+      }
+      return { ok: true, kind: "hashedrekord/v0.0.2", payloadSha256Hex };
+    }
   }
 
   return { ok: false, reason: "Unsupported Rekor entry kind for DSSE binding: " + kind };
@@ -282,7 +310,7 @@ export async function verifyRekorEntry(tlogEntry, dsseEnvelope, trustedRoot) {
   // Find matching log in trustedRoot.tlogs
   const tlogConfig = (trustedRoot?.tlogs || []).find((t) => t.logId?.keyId === keyId);
   if (!tlogConfig) {
-    return { ok: false, reason: "Transparency log keyId is not in Sigstore TUF trusted root: " + keyId };
+    return { ok: false, unknownKey: true, reason: "Transparency log key is not in our bundled Sigstore trust root (refresh trust roots to check): " + keyId };
   }
 
   const canonicalBytes = base64ToBytes(tlogEntry.canonicalizedBody || "");

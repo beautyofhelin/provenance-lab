@@ -1,9 +1,11 @@
 // Local browser-side parser for package-lock.json, package.json, and requirements.txt.
 // Nothing is uploaded; everything stays in the user's browser.
+// Handles aliases, workspaces, git/file/URL dependencies, and version ranges honestly.
 
 export function parseDependencyFile(filename, text) {
   const lower = (filename || "").toLowerCase();
-  const trimmed = text.trim();
+  const trimmed = (text || "").trim();
+  if (!trimmed) throw new Error("The file is empty.");
 
   if (lower.endsWith(".txt") || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
     return parseRequirementsTxt(text);
@@ -16,12 +18,10 @@ export function parseDependencyFile(filename, text) {
     throw new Error("Could not parse JSON file: " + e.message);
   }
 
-  // package-lock.json (v2/v3 uses "packages", v1 uses "dependencies")
   if (json.lockfileVersion || json.packages) {
     return parsePackageLock(json);
   }
 
-  // package.json
   if (json.dependencies || json.devDependencies || json.peerDependencies || json.optionalDependencies) {
     return parsePackageJson(json);
   }
@@ -31,23 +31,36 @@ export function parseDependencyFile(filename, text) {
 
 function parsePackageLock(json) {
   const map = new Map();
+  const skipped = [];
 
   if (json.packages && typeof json.packages === "object") {
     for (const [pkgPath, entry] of Object.entries(json.packages)) {
-      if (!pkgPath || pkgPath === "" || !entry?.version) continue;
-      // Extract package name from last node_modules/ segment
+      if (!pkgPath || pkgPath === "") continue;
+      if (entry?.link) {
+        skipped.push({ name: entry.name || pkgPath, reason: "Local workspace link (not on npm registry)" });
+        continue;
+      }
+      if (entry?.resolved && /^(git\+|ssh:|file:|https?:\/\/(?!registry\.npmjs\.org))/i.test(entry.resolved)) {
+        skipped.push({ name: entry.name || pkgPath, reason: "Git/URL/file dependency (" + entry.resolved.slice(0, 40) + ")" });
+        continue;
+      }
+      if (!entry?.version) continue;
       const idx = pkgPath.lastIndexOf("node_modules/");
       if (idx === -1) continue;
-      const name = pkgPath.slice(idx + "node_modules/".length);
-      if (!name || entry.link) continue;
-      const key = name + "@" + entry.version;
+      const pathName = pkgPath.slice(idx + "node_modules/".length);
+      // Handle npm aliases: entry.name holds the real registry package name
+      const realName = entry.name && entry.name !== pathName ? entry.name : pathName;
+      const aliasOf = entry.name && entry.name !== pathName ? pathName : null;
+      const key = realName + "@" + entry.version;
       if (!map.has(key)) {
         map.set(key, {
           ecosystem: "npm",
-          name,
+          name: realName,
+          aliasOf,
           version: entry.version,
+          isRange: false,
+          range: null,
           dev: Boolean(entry.dev),
-          integrity: entry.integrity || null,
         });
       }
     }
@@ -55,15 +68,25 @@ function parsePackageLock(json) {
     const walk = (deps) => {
       for (const [name, entry] of Object.entries(deps)) {
         if (!entry?.version) continue;
-        const key = name + "@" + entry.version;
+        if (/^(git|file:|https?:)/i.test(entry.version)) {
+          skipped.push({ name, reason: "Non-registry dependency: " + entry.version.slice(0, 40) });
+          continue;
+        }
+        let realName = name;
+        let ver = entry.version;
+        let aliasOf = null;
+        if (ver.startsWith("npm:")) {
+          const inner = ver.slice(4);
+          const lastAt = inner.lastIndexOf("@");
+          if (lastAt > 0) {
+            realName = inner.slice(0, lastAt);
+            ver = inner.slice(lastAt + 1);
+            aliasOf = name;
+          }
+        }
+        const key = realName + "@" + ver;
         if (!map.has(key)) {
-          map.set(key, {
-            ecosystem: "npm",
-            name,
-            version: entry.version,
-            dev: Boolean(entry.dev),
-            integrity: entry.integrity || null,
-          });
+          map.set(key, { ecosystem: "npm", name: realName, aliasOf, version: ver, isRange: false, range: null, dev: Boolean(entry.dev) });
         }
         if (entry.dependencies) walk(entry.dependencies);
       }
@@ -74,54 +97,108 @@ function parsePackageLock(json) {
   return {
     format: "package-lock.json (v" + (json.lockfileVersion || 1) + ")",
     ecosystem: "npm",
+    hasRanges: false,
     items: Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    skipped,
   };
 }
 
 function parsePackageJson(json) {
   const map = new Map();
+  const skipped = [];
+  let hasRanges = false;
+
   const addGroup = (group, dev) => {
     if (!group || typeof group !== "object") return;
-    for (const [name, range] of Object.entries(group)) {
-      if (typeof range !== "string") continue;
-      // Resolve exact version if pinned, otherwise use "latest"
-      const clean = range.replace(/^[~^=v\s]+/, "").trim();
-      const version = /^\d+\.\d+\.\d+/.test(clean) ? clean.split(/\s+/)[0] : "latest";
-      const key = name + "@" + version;
+    for (const [name, rawSpec] of Object.entries(group)) {
+      if (typeof rawSpec !== "string") continue;
+      const spec = rawSpec.trim();
+      if (/^(workspace:|file:|link:|git|github:|https?:)/i.test(spec)) {
+        skipped.push({ name, reason: "Local/workspace/git dependency (" + spec.slice(0, 36) + ")" });
+        continue;
+      }
+      let realName = name;
+      let aliasOf = null;
+      let verSpec = spec;
+      if (spec.startsWith("npm:")) {
+        const inner = spec.slice(4);
+        const lastAt = inner.lastIndexOf("@");
+        if (lastAt > 0) {
+          realName = inner.slice(0, lastAt);
+          verSpec = inner.slice(lastAt + 1);
+          aliasOf = name;
+        }
+      }
+      const isExact = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(verSpec);
+      if (!isExact) hasRanges = true;
+      // Never pretend a range is an installed version: check "latest" and mark isRange: true!
+      const version = isExact ? verSpec : "latest";
+      const key = realName + "@" + version + (isExact ? "" : ":" + verSpec);
       if (!map.has(key)) {
-        map.set(key, { ecosystem: "npm", name, version, dev, range });
+        map.set(key, {
+          ecosystem: "npm",
+          name: realName,
+          aliasOf,
+          version,
+          isRange: !isExact,
+          range: isExact ? null : verSpec,
+          dev,
+        });
       }
     }
   };
+
   addGroup(json.dependencies, false);
   addGroup(json.optionalDependencies, false);
   addGroup(json.devDependencies, true);
 
   return {
-    format: "package.json",
+    format: "package.json (unpinned ranges checked against latest registry release)",
     ecosystem: "npm",
+    hasRanges,
     items: Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    skipped,
   };
 }
 
 function parseRequirementsTxt(text) {
   const map = new Map();
+  const skipped = [];
+  let hasRanges = false;
+
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.split("#")[0].trim();
-    if (!line || line.startsWith("-") || line.startsWith("http")) continue;
-    // Match pkg==1.2.3 or pkg>=1.2.3 or pkg
-    const m = /^([A-Za-z0-9._-]+)(?:\[[^\]]*\])?\s*(?:(===?)\s*([^;\s,]+))?/.exec(line);
+    if (!line || line.startsWith("-")) continue;
+    if (/^(git\+|https?:|file:|\.\/|\.\.\/)/i.test(line)) {
+      skipped.push({ name: line.slice(0, 42), reason: "Direct URL/git/local requirement" });
+      continue;
+    }
+    const m = /^([A-Za-z0-9._-]+)(?:\[[^\]]*\])?\s*(?:(===?|>=|<=|~=|!=|>|<)\s*([^;\s,]+))?/.exec(line);
     if (!m) continue;
     const name = m[1];
-    const version = m[2] && m[3] ? m[3].trim() : "latest";
+    const op = m[2] || null;
+    const val = m[3] ? m[3].trim() : null;
+    const isExact = (op === "==" || op === "===") && Boolean(val);
+    if (!isExact) hasRanges = true;
+    const version = isExact ? val : "latest";
     const key = name.toLowerCase() + "@" + version;
     if (!map.has(key)) {
-      map.set(key, { ecosystem: "pypi", name, version, dev: false });
+      map.set(key, {
+        ecosystem: "pypi",
+        name,
+        aliasOf: null,
+        version,
+        isRange: !isExact,
+        range: isExact ? null : (op && val ? op + val : "unpinned"),
+        dev: false,
+      });
     }
   }
   return {
     format: "requirements.txt",
     ecosystem: "pypi",
+    hasRanges,
     items: Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    skipped,
   };
 }

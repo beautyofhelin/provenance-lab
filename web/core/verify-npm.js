@@ -137,7 +137,7 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     const metaUrl = "https://registry.npmjs.org/" + encodeNpmNameForUrl(name) + "/" + encodeURIComponent(version);
     const metaRes = await fetchJsonWithErrors(metaUrl, "npm package metadata");
     if (metaRes.notFound) {
-      throw new Error("Package or version not found on npm: " + name + "@" + version);
+      throw new Error("Could not find '" + name + "@" + version + "' on npm. Check the spelling, or note that private scoped packages cannot be read without registry auth.");
     }
     meta = metaRes.data;
   }
@@ -503,8 +503,8 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
       steps.push({
         id: "fulcio_chain",
         number: 4,
-        title: "Fulcio certificate chain to Sigstore trusted root",
-        status: slsaCertChain.ok ? "verified" : "failed",
+        title: "Signing certificate links to Sigstore's public root",
+        status: slsaCertChain.ok ? "verified" : slsaCertChain.unknownRoot ? "not_checked" : "failed",
         summary: slsaCertChain.ok
           ? "Verified " + slsaCertChain.chain.length + "-cert chain to " + slsaCertChain.caUri + " (short-lived " + Math.round(slsaCertChain.leafValiditySeconds / 60) + "-min leaf valid at " + signingTime.toISOString() + ")."
           : slsaCertChain.reason,
@@ -549,8 +549,8 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     steps.push({
       id: "rekor_proof",
       number: 6,
-      title: "Rekor inclusion proof & signed checkpoint",
-      status: slsaRekor.ok ? "verified" : "failed",
+      title: "Recorded in the public transparency log",
+      status: slsaRekor.ok ? "verified" : slsaRekor.unknownKey ? "not_checked" : "failed",
       summary: slsaRekor.ok
         ? "Verified " + slsaRekor.logVersion + " log entry #" + slsaRekor.logIndex.toLocaleString() + " (" + (slsaRekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
         : slsaRekor.reason,
@@ -648,6 +648,8 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     attestationsUrl,
     hasSlsaProvenance: hasSlsa,
     hasPublishAttestation: Boolean(publishAtt),
+    attestationCount: allAttestations.length,
+    predicateTypes: allAttestations.map((a) => a.predicateType),
     publishAttestation: publishAttestationResult,
     identity: slsaIdentity,
     statement: slsaStatement,

@@ -220,7 +220,7 @@ export function extractFulcioIdentity(cert) {
   const sanUri = cert.san?.uris?.[0] || null;
   const sanEmail = cert.san?.emails?.[0] || null;
   const repository = f.sourceRepositoryUri
-    ? f.sourceRepositoryUri.replace(/^https?:\/\/github\.com\//, "")
+    ? f.sourceRepositoryUri.replace(/^https?:\/\/(?:github\.com|gitlab\.com)\//, "")
     : f.githubWorkflowRepository || null;
   const repositoryUri = f.sourceRepositoryUri || (f.githubWorkflowRepository ? "https://github.com/" + f.githubWorkflowRepository : null);
   const commit = f.sourceRepositoryDigest || f.githubWorkflowSha || null;
@@ -260,7 +260,12 @@ export async function verifyCertSignedBy(childCert, parentCert) {
   }
 
   let hint = null;
-  if (algInfo.family === "ECDSA") hint = algInfo.curve === "P-384" ? "ECDSA_P384" : "ECDSA_P256";
+  let compLen = algInfo.compLen || 32;
+  if (algInfo.family === "ECDSA") {
+    if (parentCert.spkiParamOid === "1.3.132.0.34") { hint = "ECDSA_P384"; compLen = 48; }
+    else if (parentCert.spkiParamOid === "1.2.840.10045.3.1.7") { hint = "ECDSA_P256"; compLen = 32; }
+    else { hint = algInfo.curve === "P-384" ? "ECDSA_P384" : "ECDSA_P256"; }
+  }
   else if (algInfo.family === "Ed25519") hint = "ED25519";
   else if (algInfo.family === "RSA") hint = "RSA";
 
@@ -268,7 +273,7 @@ export async function verifyCertSignedBy(childCert, parentCert) {
 
   let ok = false;
   if (algInfo.family === "ECDSA") {
-    const rawSig = derEcdsaToP1363(childCert.signature, algInfo.compLen);
+    const rawSig = derEcdsaToP1363(childCert.signature, compLen);
     ok = await crypto.subtle.verify(
       { name: "ECDSA", hash: algInfo.hash },
       key,
@@ -418,5 +423,6 @@ export async function verifyFulcioChain(leafCert, extraIntermediates, trustedRoo
     }
   }
 
-  return { ok: false, reason: lastReason, chain: [] };
+  const unknownRoot = lastReason.startsWith("No trusted Fulcio CA chain matched");
+  return { ok: false, unknownRoot, reason: lastReason, chain: [] };
 }
