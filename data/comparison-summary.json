@@ -1,0 +1,13 @@
+{
+  "measuredAt": "2026-12-30T14:06:08.634Z",
+  "npmCliVersion": "11.21.2",
+  "npmTotal": 35,
+  "npmSlsaVerified": 13,
+  "npmRegistryOnly": 22,
+  "npmFailed": 0,
+  "npmAuditExitCode": 0,
+  "pypiTotal": 10,
+  "pypiVerified": 7,
+  "pypiNoAttestation": 3,
+  "pypiFailed": 0
+}

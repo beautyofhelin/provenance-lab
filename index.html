@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Provenance Lab — Where Was This Package Actually Built?</title>
+  <meta name="description" content="See where any npm or PyPI package file was actually built, verified cryptographically right in your browser." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%23102033'/%3E%3Ccircle cx='14' cy='14' r='8.5' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-dasharray='3 2'/%3E%3Cpath d='M10.2 14.3L12.8 16.9L18 11.4' fill='none' stroke='%2334d399' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a href="#npm/react@19.3.1" class="brand" id="brand-link">
+        <span class="seal-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <rect width="28" height="28" rx="6" fill="#102033"/>
+            <circle cx="14" cy="14" r="8.5" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <path d="M10.2 14.3L12.8 16.9L18 11.4" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">Provenance Lab</span>
+      </a>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Sections">
+        <button class="nav-tab active" role="tab" aria-selected="true" data-view="inspect">Check</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-view="survey">Survey (800)</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-view="lockfile">Lockfile</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-view="testing">Testing</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- VIEW 1: CHECK PACKAGE -->
+    <section id="view-inspect" class="view active">
+      <div class="intro-band">
+        <p class="lead-sentence">See where any <strong>npm</strong> or <strong>PyPI</strong> package file was actually built — verified live in your browser.</p>
+
+        <form id="lookup-form" class="search-bar">
+          <div class="eco-toggle" role="radiogroup" aria-label="Package registry">
+            <button type="button" class="eco-btn active" data-eco="npm" aria-checked="true">npm</button>
+            <button type="button" class="eco-btn" data-eco="pypi" aria-checked="false">PyPI</button>
+          </div>
+          <label for="pkg-input" class="sr-only">Package name and optional version</label>
+          <input id="pkg-input" type="text" autocomplete="off" spellcheck="false" value="react@19.3.1" placeholder="Type a package, e.g. react@19.3.1 or sigstore@4.6.0" />
+          <button type="submit" class="btn-check" id="verify-btn">Check</button>
+        </form>
+
+        <div class="examples-row" aria-label="Try an example">
+          <span class="ex-label">Try:</span>
+          <button type="button" class="ex-pill" data-eco="npm" data-spec="react@19.3.1">react@19.3.1</button>
+          <button type="button" class="ex-pill" data-eco="npm" data-spec="vite@8.4.6">vite@8.4.6</button>
+          <button type="button" class="ex-pill" data-eco="npm" data-spec="lodash@4.18.1">lodash@4.18.1 (no proof)</button>
+          <button type="button" class="ex-pill" data-eco="pypi" data-spec="sigstore@4.6.0">PyPI: sigstore@4.6.0</button>
+          <button type="button" class="ex-pill" data-eco="pypi" data-spec="requests@2.32.3">PyPI: requests@2.32.3 (none)</button>
+        </div>
+      </div>
+
+      <div id="error-box" class="error-banner hidden" role="alert"></div>
+
+      <!-- THE PROOF PASSPORT (Hero centerpiece) -->
+      <article id="passport" class="passport" aria-live="polite">
+        <div class="passport-top">
+          <div class="passport-stamp-col">
+            <div id="passport-stamp" class="stamp stamp-loading">
+              <span class="stamp-kicker" id="stamp-kicker">CHECKING</span>
+              <span class="stamp-word" id="stamp-word">…</span>
+            </div>
+          </div>
+
+          <div class="passport-story-col">
+            <div class="passport-meta">
+              <span id="verdict-eco-pill" class="reg-tag">NPM</span>
+              <span id="verdict-pkg-title" class="pkg-name-inline"></span>
+              <span id="yanked-pill" class="yanked-pill hidden">Yanked release</span>
+              <span id="verdict-timing" class="mono muted tiny"></span>
+            </div>
+
+            <h1 id="plain-answer" class="plain-answer">Checking where this file was built…</h1>
+
+            <div class="passport-actions">
+              <div id="plain-links" class="plain-links"></div>
+              <span class="origin-note">Proves build origin only — does not mean the code is safe.</span>
+            </div>
+            <div id="repo-comparison-bar" class="repo-comp-bar hidden"></div>
+
+            <div id="pypi-file-picker-row" class="pypi-file-row hidden">
+              <label for="pypi-file-select">File:</label>
+              <select id="pypi-file-select"></select>
+            </div>
+          </div>
+
+          <div class="passport-tamper-col">
+            <div class="tamper-label">Test the math yourself</div>
+            <button type="button" id="tamper-one-byte-btn" class="btn-tamper">
+              <span id="tamper-btn-label">Change one byte</span>
+            </button>
+            <select id="tamper-target-select" aria-label="What to tamper with">
+              <option value="tarball">Flip 1 bit in the file</option>
+              <option value="dssePayload">Flip 1 bit in build claim</option>
+              <option value="dsseSignature">Flip 1 bit in signature</option>
+              <option value="certificate">Flip 1 bit in certificate</option>
+              <option value="merkleHash">Flip 1 bit in log proof</option>
+              <option value="checkpoint">Flip 1 bit in log signature</option>
+              <option value="subject">Change file hash in claim</option>
+            </select>
+            <div class="mini-links">
+              <button type="button" id="copy-link-btn" class="link-btn">Copy link</button>
+              <button type="button" id="copy-cli-btn" class="link-btn">Copy CLI</button>
+              <a id="registry-ext-link" class="link-btn" target="_blank" rel="noopener noreferrer">Registry ↗</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live 1-bit hex microscope (appears when file byte is tampered) -->
+        <div id="hex-microscope" class="hex-microscope hidden"></div>
+
+        <!-- UNIFIED PROOF THREAD (1 -> 7 for npm, 1 -> 6 for PyPI; SAME order everywhere!) -->
+        <div class="thread-section">
+          <div class="thread-head">
+            <span class="thread-title">The Proof Thread <span class="muted normal-weight">(source code → downloaded file, click any step for details)</span></span>
+            <span class="thread-legend">
+              <span><i class="dot verified"></i>Verified</span>
+              <span><i class="dot failed"></i>Broken</span>
+              <span><i class="dot not_checked"></i>Couldn't check</span>
+              <span><i class="dot neutral"></i>Not published</span>
+            </span>
+          </div>
+          <div id="proof-thread" class="proof-thread"></div>
+        </div>
+      </article>
+
+      <!-- Local PyPI wheel dropzone (only shown if CORS blocks wheel download) -->
+      <section id="pypi-drop-card" class="pypi-drop-card hidden">
+        <div>
+          <strong>Hash the PyPI wheel locally</strong>
+          <p class="muted small">This browser could not download <code id="pypi-drop-filename">.whl</code> directly from <code>files.pythonhosted.org</code>. Drop your downloaded file here (never uploaded) to check its bytes, or run the CLI.</p>
+        </div>
+        <label class="btn-secondary" for="pypi-local-file-input">
+          Choose local file
+          <input id="pypi-local-file-input" type="file" hidden />
+        </label>
+      </section>
+
+      <!-- ONE CLICK DEEPER: SELECTED STEP DETAILS + FULL STEP LIST -->
+      <section class="deep-grid">
+        <div class="detail-panel" id="detail-panel">
+          <div class="panel-head">
+            <div>
+              <span id="detail-step-num" class="mono kicker">STEP 1</span>
+              <h2 id="detail-step-title">Select a step above</h2>
+            </div>
+            <span id="detail-step-badge" class="badge"></span>
+          </div>
+          <p id="detail-plain-explain" class="plain-explain"></p>
+          <div id="detail-body" class="detail-body"></div>
+        </div>
+
+        <aside class="side-panel">
+          <!-- Separate npm Publish Attestation -->
+          <div id="publish-att-box" class="side-box hidden">
+            <div class="side-box-head">
+              <div>
+                <span class="mono kicker">SEPARATE FROM BUILD PROVENANCE</span>
+                <h3>npm Publish Attestation</h3>
+              </div>
+              <span id="publish-att-badge" class="badge"></span>
+            </div>
+            <p class="muted small">Signed by npm's own key when the package was uploaded. It proves npm logged the upload, not which repository or workflow built the code.</p>
+            <div id="publish-att-details" class="kv-stack"></div>
+          </div>
+
+          <!-- Release Provenance History (Feature A) -->
+          <div class="side-box" id="history-box">
+            <div class="side-box-head">
+              <div>
+                <span class="mono kicker">RELEASE TIMELINE</span>
+                <h3>Provenance History</h3>
+              </div>
+              <button type="button" id="load-history-btn" class="btn-secondary small-btn">Check recent releases</button>
+            </div>
+            <p id="history-scope" class="muted small">Compares recent versions chronologically by release line and <strong>cryptographically verifies</strong> each published bundle (DSSE + Fulcio + Rekor; file download skipped for speed).</p>
+            <div id="history-notices"></div>
+            <div id="history-list" class="history-list"></div>
+          </div>
+        </aside>
+      </section>
+    </section>
+
+    <!-- VIEW 2: 800-PACKAGE SURVEY (Feature B) -->
+    <section id="view-survey" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h1>800-Package Provenance Survey</h1>
+          <p id="survey-headline-finding" class="survey-finding">On <span id="survey-date" class="mono">2026-12-30</span>, <strong>203 of these top 500 npm packages (40.6%)</strong> and <strong>155 of these top 300 PyPI packages (51.7%)</strong> had cryptographically verified build provenance.</p>
+          <p class="muted small">Scope: these percentages describe only these two download-ranked lists, not all of npm or PyPI. Missing provenance is neutral.</p>
+        </div>
+        <button type="button" id="survey-copy-link-btn" class="btn-secondary small-btn">Copy view link</button>
+      </div>
+
+      <div id="survey-cards" class="survey-cards"></div>
+
+      <!-- Visual 800-Package Provenance Mosaic (all 800 visible at once, ordered by downloads) -->
+      <div id="survey-mosaic-card" class="mosaic-card">
+        <div class="mosaic-head">
+          <div>
+            <span class="mono kicker">ALL 800 PACKAGES AT ONCE · ORDERED BY DOWNLOAD RANK (#1 → #500 / #300)</span>
+            <div class="mosaic-legend">
+              <span><i class="legend-sq sq-verified"></i> Cryptographically verified</span>
+              <span><i class="legend-sq sq-absent"></i> No provenance published</span>
+              <span><i class="legend-sq sq-error"></i> Fetch error</span>
+            </div>
+          </div>
+        </div>
+        <div id="survey-mosaic-grids" class="mosaic-sections"></div>
+        <div id="survey-mosaic-inspector" class="mosaic-inspector">
+          <span class="muted small">Hover or tap any of the 800 tiles to see its rank, version, repository, and inspect it live.</span>
+        </div>
+      </div>
+
+      <div class="survey-toolbar">
+        <div class="filter-group" id="survey-eco-filter">
+          <button type="button" class="pill-btn active" data-eco="all">All (800)</button>
+          <button type="button" class="pill-btn" data-eco="npm">npm (500)</button>
+          <button type="button" class="pill-btn" data-eco="pypi">PyPI (300)</button>
+        </div>
+        <div class="filter-group" id="survey-status-filter">
+          <button type="button" class="pill-btn active" data-status="all">All statuses</button>
+          <button type="button" class="pill-btn" data-status="verified">Verified proof</button>
+          <button type="button" class="pill-btn" data-status="absent">No proof published</button>
+        </div>
+        <input id="survey-search" type="search" class="survey-search" placeholder="Search package, repo, or workflow…" />
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Registry</th>
+              <th>Package</th>
+              <th>Latest Version</th>
+              <th>Attestation Status</th>
+              <th>Build Repository</th>
+              <th>Inspect</th>
+            </tr>
+          </thead>
+          <tbody id="survey-tbody"></tbody>
+        </table>
+      </div>
+      <div id="survey-pager" class="survey-pager"></div>
+      <p id="survey-method" class="muted small" style="margin-top:14px;"></p>
+    </section>
+
+    <!-- VIEW 3: SCAN LOCKFILE -->
+    <section id="view-lockfile" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h1>Scan a Local Lockfile</h1>
+          <p class="muted">Drop a <code>package-lock.json</code>, <code>package.json</code>, or <code>requirements.txt</code>. Everything stays on your device — nothing is uploaded.</p>
+        </div>
+        <div class="row-actions">
+          <label class="btn-check" for="lockfile-input">
+            Choose File
+            <input id="lockfile-input" type="file" accept=".json,.txt" hidden />
+          </label>
+          <button type="button" id="sample-lockfile-btn" class="btn-secondary">Try Sample Lockfile</button>
+          <button type="button" id="export-lockfile-btn" class="btn-secondary hidden">Export JSON</button>
+          <button type="button" id="stop-scan-btn" class="btn-secondary hidden">Stop</button>
+        </div>
+      </div>
+
+      <div id="lockfile-dropzone" class="dropzone" tabindex="0">
+        Drop <code>package-lock.json</code>, <code>package.json</code>, or <code>requirements.txt</code> here — or click <strong>Try Sample Lockfile</strong>.
+      </div>
+
+      <div id="lockfile-range-warning" class="warn-banner hidden"></div>
+
+      <section id="lockfile-results" class="hidden">
+        <div id="lockfile-stats" class="stats-row"></div>
+        <div class="progress-track"><div id="lockfile-progress" class="progress-fill"></div></div>
+        <div class="filter-group" id="lockfile-filters" style="margin-bottom:10px;">
+          <button type="button" class="pill-btn active" data-filter="all">All</button>
+          <button type="button" class="pill-btn" data-filter="provenance">Proof verified</button>
+          <button type="button" class="pill-btn" data-filter="registry">Registry signed only</button>
+          <button type="button" class="pill-btn" data-filter="none">No proof / couldn't check</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Package</th>
+                <th>Version Checked</th>
+                <th>Status</th>
+                <th>Build Repository</th>
+                <th>Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="lockfile-tbody"></tbody>
+          </table>
+        </div>
+        <div id="lockfile-skipped" class="skipped-box hidden"></div>
+      </section>
+    </section>
+
+    <!-- VIEW 4: HOW WE TESTED -->
+    <section id="view-testing" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h1>How We Tested &amp; Honest Limits</h1>
+          <p class="muted">Every number below comes from reproducible test scripts committed in this repository. Experimental and not audited.</p>
+        </div>
+      </div>
+
+      <div id="testing-metrics" class="stats-row" style="margin-bottom:18px;"></div>
+
+      <div class="two-col">
+        <article class="info-block">
+          <h2>Official Conformance &amp; Verifier Checks</h2>
+          <ul class="plain-list" id="conformance-summary-list">
+            <li><strong><code>npm audit signatures</code> (v11.21.2):</strong> 35/35 npm packages agreed (13 SLSA verified, 22 registry-signed only, 0 disagreements).</li>
+            <li><strong>Official <code>pypi-attestations</code>:</strong> 7/7 matched on valid and tampered <code>sigstore@4.6.0</code> wheels and proofs.</li>
+            <li><strong>Official <code>sigstore-js</code>:</strong> 7/8 matched on valid + 7 tamper modes. The 1 expected difference: <code>sigstore-js</code> does not compare npm's SHA-512 DSSE subject against tarball bytes (npm does that separately), while Provenance Lab checks it directly.</li>
+            <li><strong>Official <code>sigstore-conformance</code> (DSSE &amp; Rekor v2):</strong> <strong>16/16 matched</strong> on all applicable keyless Fulcio DSSE cases (including Rekor v2 Ed25519 checkpoints, <code>hashedrekord/v0.0.2</code> SHA-256 &amp; SHA-384, P-384 ephemeral keys, and <strong>RFC 3161 TSA timestamps</strong>). Out of 80 total suite directories, 63 non-DSSE <code>messageSignature</code> blob cases and 1 malformed-JSON fixture are excluded.</li>
+            <li><strong>Offline CI suite (<code>npm test</code>):</strong> 31/31 offline fixture, regression & fuzz tests pass with network access disabled.</li>
+          </ul>
+        </article>
+
+        <article class="info-block">
+          <h2>Run the CLI Locally</h2>
+          <p class="muted small">Zero runtime dependencies. Uses the exact same verification modules as this webpage.</p>
+          <pre class="code-box"><code>node cli/provenance-lab.mjs npm react@19.3.1
+node cli/provenance-lab.mjs pypi sigstore@4.6.0
+node cli/provenance-lab.mjs npm vite@8.4.6 --tamper tarball
+npm test             # 31 offline fixture & fuzz tests
+npm run refresh-trust # refresh bundled keys</code></pre>
+        </article>
+
+        <article class="info-block full-col">
+          <h2>Bundled Trust Roots &amp; Plain-Word Limits</h2>
+          <div class="two-col" style="margin-top:8px;">
+            <div>
+              <ul class="plain-list" id="trust-root-info">
+                <li>Loading trust root metadata…</li>
+              </ul>
+            </div>
+            <div>
+              <ul class="plain-list">
+                <li><strong>Origin, not safety:</strong> Provenance proves which commit and workflow built a file. It does not check code for bugs or backdoors.</li>
+                <li><strong>Scope of cryptographic checks:</strong> Verifies keyless Fulcio X.509 DSSE attestations (including RFC 3161 TSA timestamps in Rekor v2 bundles). Non-DSSE blob signatures (<code>messageSignature</code>) and detached public keys are outside scope.</li>
+                <li><strong>Stale or unknown keys:</strong> If npm or Sigstore rotates keys after our bundle date, those steps report <em>Couldn't check</em> (never <em>Broken</em>) until trust roots are refreshed.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>Provenance Lab · Origin, not safety · Experimental, not audited · Pure WebCrypto, zero runtime dependencies · <a href="https://github.com/beautyofhelin/provenance-lab" target="_blank" rel="noopener">Source on GitHub</a></span>
+      <span class="mono" id="footer-trust-age">Trust roots bundled 2026-12-30</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
