@@ -1,5 +1,7 @@
 # Provenance Lab
 
+**[Open it live](https://beautyofhelin.github.io/provenance-lab/)**
+
 ![Provenance Lab verifying react@19.3.1 live in the browser](docs/preview.png)
 
 Provenance Lab shows where any **npm** or **PyPI** package file was actually built, verifying its Sigstore cryptographic proof live in your browser with zero runtime dependencies and no backend. Open any package to get a plain-English origin answer, flip one byte to watch the math break, explore a release provenance timeline, or browse a visual 800-package adoption survey.
