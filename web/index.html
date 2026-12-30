@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Provenance Lab — Cryptographic Build-Origin Dissector for npm &amp; PyPI</title>
+  <meta name="description" content="Inspect and verify npm and PyPI package provenance step by step in your browser: SHA-512/256 digests, registry signatures, DSSE PAE, Fulcio X.509 chains, and Rekor Merkle proofs." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='1.5' y='1.5' width='23' height='23' rx='4' fill='%230b1b2e'/%3E%3Ccircle cx='8' cy='8' r='2.3' fill='%23ffffff'/%3E%3Ccircle cx='18' cy='8' r='2.3' fill='none' stroke='%23ffffff' stroke-width='1.6'/%3E%3Ccircle cx='13' cy='18' r='2.4' fill='%2360a5fa'/%3E%3Cpath d='M10.2 8H15.8M9 10L12 16M17 10L14 16' stroke='%23ffffff' stroke-width='1.4'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="blueprint-grid" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#npm/react@19.3.1" class="brand" id="brand-link">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+            <rect x="1.5" y="1.5" width="23" height="23" rx="4" fill="#0b1b2e"/>
+            <circle cx="8" cy="8" r="2.2" fill="#ffffff"/>
+            <circle cx="18" cy="8" r="2.2" stroke="#ffffff" stroke-width="1.5"/>
+            <circle cx="13" cy="18" r="2.3" fill="#60a5fa"/>
+            <path d="M10.2 8H15.8M9 10L12 16M17 10L14 16" stroke="#ffffff" stroke-width="1.3"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-title">Provenance Lab</span>
+          <span class="brand-sub">Origin, not safety · Client-side WebCrypto verifier</span>
+        </span>
+      </a>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
+        <button class="mode-tab active" role="tab" aria-selected="true" data-view="inspect">Package Dissector</button>
+        <button class="mode-tab" role="tab" aria-selected="false" data-view="lockfile">Lockfile Mapper</button>
+        <button class="mode-tab" role="tab" aria-selected="false" data-view="benchmark">Benchmark &amp; CLI</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- VIEW 1: PACKAGE DISSECTOR -->
+    <section id="view-inspect" class="view active">
+      <section class="control-deck" aria-label="Package lookup">
+        <form id="lookup-form" class="lookup-form">
+          <div class="eco-switch" role="radiogroup" aria-label="Ecosystem">
+            <button type="button" class="eco-btn active" data-eco="npm" aria-checked="true">npm</button>
+            <button type="button" class="eco-btn" data-eco="pypi" aria-checked="false">PyPI</button>
+          </div>
+          <div class="input-wrap">
+            <label for="pkg-input" class="sr-only">Package name and optional version</label>
+            <input id="pkg-input" type="text" autocomplete="off" spellcheck="false" value="react@19.3.1" placeholder="react@19.3.1, @sigstore/verify, or sigstore@4.6.0" />
+          </div>
+          <button type="submit" class="btn-primary" id="verify-btn">Verify in Browser</button>
+        </form>
+
+        <div class="specimen-rail" aria-label="Example packages">
+          <span class="specimen-label">Specimens</span>
+          <div class="specimen-scroll">
+            <button type="button" class="chip" data-eco="npm" data-spec="react@19.3.1">react@19.3.1 <em>SLSA</em></button>
+            <button type="button" class="chip" data-eco="npm" data-spec="vite@8.4.6">vite@8.4.6 <em>SLSA</em></button>
+            <button type="button" class="chip" data-eco="npm" data-spec="@sigstore/verify@latest">@sigstore/verify <em>Scoped</em></button>
+            <button type="button" class="chip" data-eco="npm" data-spec="lodash@4.18.1">lodash@4.18.1 <em>No SLSA</em></button>
+            <button type="button" class="chip" data-eco="pypi" data-spec="sigstore@4.6.0">sigstore@4.6.0 <em>PyPI</em></button>
+            <button type="button" class="chip" data-eco="pypi" data-spec="packaging@26.4">packaging@26.4 <em>PyPI</em></button>
+            <button type="button" class="chip" data-eco="pypi" data-spec="requests@2.32.3">requests@2.32.3 <em>PyPI 404</em></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Error banner -->
+      <div id="error-box" class="error-box hidden" role="alert"></div>
+
+      <!-- Verdict + Tamper Workbench -->
+      <section id="verdict-card" class="verdict-card" aria-live="polite">
+        <div class="verdict-main">
+          <div class="verdict-eyebrow">
+            <span id="verdict-eco-pill" class="eco-pill">NPM</span>
+            <span id="verdict-timing" class="mono muted">Preparing live verification…</span>
+          </div>
+          <h1 id="verdict-pkg-title" class="verdict-title">react@19.3.1</h1>
+          <div class="verdict-status-row">
+            <span id="verdict-badge" class="status-badge status-loading">Verifying…</span>
+            <span id="verdict-summary" class="verdict-summary">Fetching registry metadata, tarball, and Sigstore bundles directly in your browser.</span>
+          </div>
+          <div id="pypi-file-picker-row" class="pypi-file-row hidden">
+            <label for="pypi-file-select">Distribution file:</label>
+            <select id="pypi-file-select"></select>
+          </div>
+          <!-- Live Byte-Hex Microscope (shown when 1-byte tarball tamper is active) -->
+          <div id="hex-microscope" class="hex-microscope hidden"></div>
+        </div>
+
+        <div class="tamper-dock">
+          <div class="tamper-dock-head">
+            <span class="tamper-title">Break the Proof</span>
+            <span class="tamper-hint">Flip 1 bit in memory &amp; watch what fails</span>
+          </div>
+          <div class="tamper-controls">
+            <button type="button" id="tamper-one-byte-btn" class="btn-tamper">
+              <span class="tamper-icon" aria-hidden="true">⚡</span>
+              <span id="tamper-btn-label">Change one byte</span>
+            </button>
+            <select id="tamper-target-select" aria-label="Layer to tamper">
+              <option value="tarball">Target: Tarball / File bytes</option>
+              <option value="dssePayload">Target: DSSE Payload</option>
+              <option value="dsseSignature">Target: DSSE Signature</option>
+              <option value="certificate">Target: Fulcio Certificate</option>
+              <option value="merkleHash">Target: Rekor Merkle Hash</option>
+              <option value="checkpoint">Target: Rekor Checkpoint Sig</option>
+              <option value="subject">Target: Statement Subject Digest</option>
+            </select>
+          </div>
+          <div class="share-row">
+            <button type="button" id="copy-link-btn" class="btn-ghost">Copy deep link</button>
+            <button type="button" id="copy-cli-btn" class="btn-ghost">Copy CLI</button>
+            <a id="registry-ext-link" class="btn-ghost" href="https://www.npmjs.com/package/react/v/19.3.1" target="_blank" rel="noopener noreferrer">Registry ↗</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Visual Connected Chain of Custody Pipeline -->
+      <section class="chain-stage" aria-label="Cryptographic chain of custody">
+        <div class="stage-header">
+          <div>
+            <h2>Cryptographic Chain of Custody <span class="stage-flow-hint mono">SOURCE COMMIT → DOWNLOADED FILE</span></h2>
+            <p class="muted">Every arrow represents a cryptographic binding verified in your browser. Click any node to dissect its raw bytes.</p>
+          </div>
+          <div class="legend">
+            <span class="leg"><i class="dot verified"></i>Verified</span>
+            <span class="leg"><i class="dot failed"></i>Broken</span>
+            <span class="leg"><i class="dot not_checked"></i>Not checked</span>
+            <span class="leg"><i class="dot neutral"></i>None published</span>
+          </div>
+        </div>
+        <div id="chain-diagram" class="chain-pipeline"></div>
+        <div id="chain-quickstrip" class="chain-quickstrip hidden"></div>
+      </section>
+
+      <!-- Origin Identity Card (populated when Fulcio cert verified) -->
+      <section id="origin-card" class="origin-card hidden" aria-label="Verified build origin">
+        <div class="origin-head">
+          <div>
+            <h2>Verified Build Origin</h2>
+            <span class="muted small">Extracted from Fulcio X.509 certificate extensions. Proves origin, not code safety.</span>
+          </div>
+          <span class="mono issuer-pill" id="origin-issuer-pill"></span>
+        </div>
+        <div id="origin-grid" class="origin-grid"></div>
+      </section>
+
+      <!-- Local PyPI wheel dropzone (shown only if CORS blocks wheel bytes on PyPI) -->
+      <section id="pypi-drop-card" class="pypi-drop-card hidden" aria-label="Local wheel byte verification">
+        <div class="pypi-drop-copy">
+          <h3>Hash the PyPI Wheel Locally</h3>
+          <p><code>files.pythonhosted.org</code> did not allow cross-origin download in this browser. Drop the downloaded <code id="pypi-drop-filename">.whl</code> file here (never uploaded) to complete byte hashing in-browser, or run the CLI.</p>
+        </div>
+        <label class="drop-btn" for="pypi-local-file-input">
+          Select local wheel / sdist
+          <input id="pypi-local-file-input" type="file" hidden />
+        </label>
+      </section>
+
+      <!-- Main 2-column Workspace: Step Ledger + Deep Forensic Dissector -->
+      <section class="workspace-grid">
+        <div class="ledger-col">
+          <div class="col-head">
+            <h2>Verification Ledger</h2>
+            <span id="ledger-count" class="mono muted"></span>
+          </div>
+          <div id="step-list" class="step-list"></div>
+
+          <!-- Separate npm Publish Attestation card -->
+          <div id="publish-att-card" class="publish-att-card hidden">
+            <div class="publish-att-head">
+              <div>
+                <span class="mono tiny-label">SEPARATE ATTESTATION · NOT SLSA</span>
+                <h3>npm Registry Publish Attestation</h3>
+              </div>
+              <span id="publish-att-badge" class="status-badge"></span>
+            </div>
+            <p class="muted small">Signed by npm's own key (<code>publish/v0.1</code>) to prove the registry logged this tarball to Rekor. Unlike SLSA provenance, it does not prove which source repository or CI workflow built the code.</p>
+            <div id="publish-att-details" class="kv-grid"></div>
+          </div>
+        </div>
+
+        <aside class="inspector-col" aria-label="Step cryptographic inspector">
+          <div class="col-head">
+            <h2>Forensic Dissector</h2>
+            <span id="inspector-step-tag" class="mono muted">Select a step</span>
+          </div>
+          <div id="inspector-body" class="inspector-body">
+            <p class="muted">Select any step in the chain of custody or ledger to inspect its cryptographic artifacts, X.509 chain, or Merkle proof.</p>
+          </div>
+        </aside>
+      </section>
+    </section>
+
+    <!-- VIEW 2: LOCKFILE MAPPER -->
+    <section id="view-lockfile" class="view hidden">
+      <section class="lockfile-hero">
+        <div>
+          <h2>Local Dependency Provenance Mapper</h2>
+          <p class="muted">Drop a <code>package-lock.json</code>, <code>package.json</code>, or <code>requirements.txt</code>. Everything stays in your browser; nothing is uploaded. Checks are rate-limited (4 concurrent) and report published origin proofs neutrally.</p>
+        </div>
+        <div class="lockfile-actions">
+          <label class="btn-primary file-trigger" for="lockfile-input">
+            Choose Lockfile
+            <input id="lockfile-input" type="file" accept=".json,.txt" hidden />
+          </label>
+          <button type="button" id="sample-lockfile-btn" class="btn-ghost">Load Sample Lockfile</button>
+          <button type="button" id="export-lockfile-btn" class="btn-ghost hidden">Export JSON</button>
+          <button type="button" id="stop-scan-btn" class="btn-ghost hidden">Stop Scan</button>
+        </div>
+      </section>
+
+      <div id="lockfile-dropzone" class="lockfile-dropzone" tabindex="0">
+        Drop <code>package-lock.json</code>, <code>package.json</code>, or <code>requirements.txt</code> here — or click <strong>Load Sample Lockfile</strong> to test live.
+      </div>
+
+      <section id="lockfile-results" class="lockfile-results hidden">
+        <div class="lockfile-stats" id="lockfile-stats"></div>
+        <div class="progress-track"><div id="lockfile-progress" class="progress-fill"></div></div>
+        <div class="filter-bar" id="lockfile-filters">
+          <button type="button" class="filter-btn active" data-filter="all">All</button>
+          <button type="button" class="filter-btn" data-filter="provenance">Provenance verified</button>
+          <button type="button" class="filter-btn" data-filter="registry">Registry signed only</button>
+          <button type="button" class="filter-btn" data-filter="none">No attestation / not checked</button>
+        </div>
+        <div class="table-wrap">
+          <table class="lockfile-table">
+            <thead>
+              <tr>
+                <th>Package</th>
+                <th>Version</th>
+                <th>Origin Proof Status</th>
+                <th>Build Repository</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="lockfile-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- VIEW 3: BENCHMARK & CLI -->
+    <section id="view-benchmark" class="view hidden">
+      <section class="bench-grid">
+        <article class="bench-card">
+          <span class="mono tiny-label">MEASURED COMPARISON</span>
+          <h2>Agreement with Official Verifiers</h2>
+          <p class="muted">Every number below comes from running our comparison script against live packages and checking against <code>npm audit signatures</code> (installed with <code>--ignore-scripts</code>).</p>
+          <div id="benchmark-metrics" class="bench-metrics"></div>
+          <div id="benchmark-meta" class="mono muted small"></div>
+        </article>
+
+        <article class="bench-card">
+          <span class="mono tiny-label">ZERO-DEPENDENCY CLI</span>
+          <h2>Run the Exact Same Core Locally</h2>
+          <p class="muted">The CLI imports the exact same ES modules as this page, with zero runtime dependencies.</p>
+          <pre class="code-block"><code># Verify an npm package (all 7 steps + publish attestation)
+node cli/provenance-lab.mjs npm react@19.3.1
+
+# Verify a PyPI wheel (including full wheel byte SHA-256)
+node cli/provenance-lab.mjs pypi sigstore@4.6.0
+
+# Simulate flipping 1 byte in the tarball
+node cli/provenance-lab.mjs npm vite@8.4.6 --tamper tarball
+
+# Run the 20-case adversarial cryptographic test suite
+npm test</code></pre>
+        </article>
+
+        <article class="bench-card full-span">
+          <span class="mono tiny-label">ECOSYSTEM CONTEXT</span>
+          <h2>How Provenance Lab Differs from Existing Tools</h2>
+          <div class="table-wrap" style="margin-top:10px;">
+            <table class="lockfile-table">
+              <thead>
+                <tr>
+                  <th>Tool</th>
+                  <th>Where it runs</th>
+                  <th>What it checks</th>
+                  <th>Interactive tamper &amp; dissection</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>npm audit signatures</strong></td>
+                  <td>Local CLI (installed <code>node_modules</code>)</td>
+                  <td>npm registry signatures &amp; attestations (pass/fail summary; hides build origin details)</td>
+                  <td>No</td>
+                </tr>
+                <tr>
+                  <td><strong>npmjs.com / pypi.org UI</strong></td>
+                  <td>Registry server-side badge</td>
+                  <td>Displays summary badge; visitor trusts the registry's own rendering</td>
+                  <td>No independent client-side check</td>
+                </tr>
+                <tr>
+                  <td><strong>search.sigstore.dev</strong></td>
+                  <td>Browser (Rekor log explorer)</td>
+                  <td>Inspects individual Rekor entries by index or hash</td>
+                  <td>Does not fetch packages, verify tarballs, or check npm registry keys</td>
+                </tr>
+                <tr>
+                  <td><strong>Provenance Lab</strong></td>
+                  <td>100% client-side WebCrypto + shared zero-dep CLI</td>
+                  <td>Full 7-step npm (SLSA + separate publish attestation) &amp; 6-step PyPI PEP 740 + local lockfile mapper</td>
+                  <td>Live 1-bit tamper across 7 layers + hex microscope + Merkle &amp; X.509 dissector</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="bench-card full-span">
+          <span class="mono tiny-label">TRUST ROOTS &amp; LIMITS</span>
+          <h2>What Is Bundled, What Is Checked, and What Is Not</h2>
+          <div class="limits-grid">
+            <div>
+              <h3>Bundled Trust Roots</h3>
+              <ul class="clean-list" id="trust-root-info">
+                <li>Loading bundled trust root metadata…</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Honest Limits (Experimental, Not Audited)</h3>
+              <ul class="clean-list">
+                <li><strong>Origin, not safety:</strong> A verified proof shows which repository, commit, and workflow built the file. It does not audit the code or guarantee safety.</li>
+                <li><strong>Missing attestations are neutral:</strong> A 404 or absent SLSA bundle means the maintainer did not publish provenance; it is never flagged as bad.</li>
+                <li><strong>Bundled key snapshot:</strong> npm registry keys (no CORS on their keys endpoint) and the Sigstore TUF root are bundled with their fetch date; future key rotations require refreshing those files.</li>
+                <li><strong>Experimental:</strong> Independent pure-WebCrypto verifier; not audited for production policy enforcement.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>Provenance Lab · Origin, not safety · Experimental, not audited · Pure WebCrypto, zero runtime dependencies</span>
+      <span class="mono" id="footer-trust-date">Trust roots fetched 2026-12-30</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "provenance-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser and CLI cryptographic provenance verifier for npm and PyPI packages",
+  "bin": {
+    "provenance-lab": "./cli/provenance-lab.mjs"
+  },
+  "scripts": {
+    "test": "node tests/adversarial.test.mjs",
+    "compare": "node tests/compare-official.mjs",
+    "verify": "node cli/provenance-lab.mjs"
+  },
+  "license": "MIT"
+}
