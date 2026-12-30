@@ -13,6 +13,8 @@ import {
 } from "./crypto-utils.js";
 import { verifyDsseSignature } from "./dsse.js";
 import { verifyRekorEntry } from "./rekor.js";
+import { verifyRfc3161Timestamp } from "./tsa.js";
+import { extractDeclaredRepo, compareDeclaredAndVerifiedRepo } from "./repo-match.js";
 import { loadTrustRoots } from "./trust-loader.js";
 import {
   extractFulcioIdentity,
@@ -335,7 +337,18 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     // STEP 5 (run before step 3 to get verified signing time)
     const tlogEntry = att?.verification_material?.transparency_entries?.[0] || null;
     rekor = await verifyRekorEntry(tlogEntry, dsseEnvelope, trust.trustedRoot);
-    const signingTime = rekor.ok ? rekor.integratedTime : null;
+    let signingTime = rekor.ok ? rekor.integratedTime : null;
+    let timestampSource = signingTime ? "rekor_integrated_time" : null;
+    let tsaResult = null;
+    const rfcTs = att?.verification_material?.timestamp_verification_data?.rfc3161_timestamps?.[0]?.signed_timestamp;
+    const sigB64 = dsseEnvelope?.signatures?.[0]?.sig;
+    if (rfcTs && sigB64) {
+      tsaResult = await verifyRfc3161Timestamp(rfcTs, base64ToBytes(sigB64), trust.trustedRoot);
+      if (tsaResult.ok && !signingTime) {
+        signingTime = tsaResult.genTime;
+        timestampSource = "rfc3161_tsa";
+      }
+    }
 
     // STEP 3: Fulcio certificate chain
     if (certParseErr || !leafCert) {
@@ -373,6 +386,8 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
         details: {
           fingerprintSha256: fp,
           signingTime: signingTime.toISOString(),
+          timestampSource,
+          tsaResult,
           leafNotBefore: leafCert.notBefore.toISOString(),
           leafNotAfter: leafCert.notAfter.toISOString(),
           chain: certChain.chain,
@@ -416,7 +431,7 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
       title: "Recorded in the public transparency log",
       status: rekor.ok ? "verified" : rekor.unknownKey ? "not_checked" : "failed",
       summary: rekor.ok
-        ? "Verified " + rekor.logVersion + " log entry #" + rekor.logIndex.toLocaleString() + " (" + (rekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
+        ? "Verified " + rekor.logVersion + " shard leaf #" + rekor.shardLeafIndex.toLocaleString() + " of " + rekor.treeSize.toLocaleString() + " (" + (rekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
         : rekor.reason,
       details: rekor,
     });
@@ -516,8 +531,12 @@ export async function verifyPypiPackage(specOrOpts, extraOpts = {}) {
     overallLabel = "Partially checked";
   }
 
+  const declaredRepo = extractDeclaredRepo("pypi", meta?.info || {});
+  const repoComparison = compareDeclaredAndVerifiedRepo(declaredRepo, identity?.repository || publisher?.repository || null, identity?.issuer || publisher?.kind || "");
+
   return {
     ecosystem: "pypi",
+    repoComparison,
     name: resolvedName,
     version: resolvedVersion,
     filename: selectedFile.filename,

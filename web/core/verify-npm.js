@@ -16,6 +16,8 @@ import {
 } from "./crypto-utils.js";
 import { verifyDsseSignature } from "./dsse.js";
 import { verifyRekorEntry } from "./rekor.js";
+import { verifyRfc3161Timestamp } from "./tsa.js";
+import { extractDeclaredRepo, compareDeclaredAndVerifiedRepo } from "./repo-match.js";
 import { loadTrustRoots } from "./trust-loader.js";
 import {
   extractFulcioIdentity,
@@ -467,8 +469,19 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     const tlogEntry = bundle.verificationMaterial?.tlogEntries?.[0] || null;
     slsaRekor = await verifyRekorEntry(tlogEntry, bundle.dsseEnvelope, trust.trustedRoot);
 
-    // Determine signing time from verified Rekor integratedTime
-    const signingTime = slsaRekor.ok ? slsaRekor.integratedTime : null;
+    // Determine signing time from verified Rekor integratedTime or RFC 3161 TSA timestamp (Rekor v2)
+    let signingTime = slsaRekor.ok ? slsaRekor.integratedTime : null;
+    let timestampSource = signingTime ? "rekor_integrated_time" : null;
+    let tsaResult = null;
+    const rfcTs = bundle.verificationMaterial?.timestampVerificationData?.rfc3161Timestamps?.[0]?.signedTimestamp;
+    const sigB64 = bundle.dsseEnvelope?.signatures?.[0]?.sig;
+    if (rfcTs && sigB64) {
+      tsaResult = await verifyRfc3161Timestamp(rfcTs, base64ToBytes(sigB64), trust.trustedRoot);
+      if (tsaResult.ok && !signingTime) {
+        signingTime = tsaResult.genTime;
+        timestampSource = "rfc3161_tsa";
+      }
+    }
 
     // STEP 4: Fulcio certificate chain to Sigstore TUF trusted root at signing time
     if (certParseErr || !slsaLeafCert) {
@@ -511,6 +524,8 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
         details: {
           fingerprintSha256: fp,
           signingTime: signingTime.toISOString(),
+          timestampSource,
+          tsaResult,
           leafNotBefore: slsaLeafCert.notBefore.toISOString(),
           leafNotAfter: slsaLeafCert.notAfter.toISOString(),
           chain: slsaCertChain.chain,
@@ -552,7 +567,7 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
       title: "Recorded in the public transparency log",
       status: slsaRekor.ok ? "verified" : slsaRekor.unknownKey ? "not_checked" : "failed",
       summary: slsaRekor.ok
-        ? "Verified " + slsaRekor.logVersion + " log entry #" + slsaRekor.logIndex.toLocaleString() + " (" + (slsaRekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
+        ? "Verified " + slsaRekor.logVersion + " shard leaf #" + slsaRekor.shardLeafIndex.toLocaleString() + " of " + slsaRekor.treeSize.toLocaleString() + " (" + (slsaRekor.merkle.steps.length - 1) + "-step Merkle path + signed checkpoint)."
         : slsaRekor.reason,
       details: slsaRekor,
     });
@@ -635,8 +650,12 @@ export async function verifyNpmPackage(specOrOpts, extraOpts = {}) {
     overallLabel = "No SLSA provenance published";
   }
 
+  const declaredRepo = extractDeclaredRepo("npm", meta);
+  const repoComparison = compareDeclaredAndVerifiedRepo(declaredRepo, slsaIdentity?.repository || null, slsaIdentity?.issuer || "");
+
   return {
     ecosystem: "npm",
+    repoComparison,
     name: resolvedName,
     version: resolvedVersion,
     tamper: tamper || null,

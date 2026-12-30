@@ -1,3 +1,4 @@
+import { politeFetch, createRateLimiter } from "./net.js";
 // Local browser-side parser for package-lock.json, package.json, and requirements.txt.
 // Nothing is uploaded; everything stays in the user's browser.
 // Handles aliases, workspaces, git/file/URL dependencies, and version ranges honestly.

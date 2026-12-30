@@ -86,6 +86,7 @@
               <div id="plain-links" class="plain-links"></div>
               <span class="origin-note">Proves build origin only — does not mean the code is safe.</span>
             </div>
+            <div id="repo-comparison-bar" class="repo-comp-bar hidden"></div>
 
             <div id="pypi-file-picker-row" class="pypi-file-row hidden">
               <label for="pypi-file-select">File:</label>
@@ -182,7 +183,7 @@
               </div>
               <button type="button" id="load-history-btn" class="btn-secondary small-btn">Check recent releases</button>
             </div>
-            <p class="muted small">Compare recent versions to see when provenance started, stopped, or switched repository/workflow.</p>
+            <p id="history-scope" class="muted small">Compares recent versions chronologically by release line and <strong>cryptographically verifies</strong> each published bundle (DSSE + Fulcio + Rekor; file download skipped for speed).</p>
             <div id="history-notices"></div>
             <div id="history-list" class="history-list"></div>
           </div>
@@ -195,11 +196,31 @@
       <div class="section-header">
         <div>
           <h1>800-Package Provenance Survey</h1>
-          <p class="muted">A reproducible snapshot of the <strong>500 most-downloaded npm packages</strong> and <strong>300 most-downloaded PyPI packages</strong>, measured on <span id="survey-date" class="mono">2026-12-30</span>. Missing provenance is neutral — this survey tracks adoption, never ranks maintainers.</p>
+          <p id="survey-headline-finding" class="survey-finding">On <span id="survey-date" class="mono">2026-12-30</span>, <strong>203 of these top 500 npm packages (40.6%)</strong> and <strong>155 of these top 300 PyPI packages (51.7%)</strong> had cryptographically verified build provenance.</p>
+          <p class="muted small">Scope: these percentages describe only these two download-ranked lists, not all of npm or PyPI. Missing provenance is neutral.</p>
         </div>
+        <button type="button" id="survey-copy-link-btn" class="btn-secondary small-btn">Copy view link</button>
       </div>
 
       <div id="survey-cards" class="survey-cards"></div>
+
+      <!-- Visual 800-Package Provenance Mosaic (all 800 visible at once, ordered by downloads) -->
+      <div id="survey-mosaic-card" class="mosaic-card">
+        <div class="mosaic-head">
+          <div>
+            <span class="mono kicker">ALL 800 PACKAGES AT ONCE · ORDERED BY DOWNLOAD RANK (#1 → #500 / #300)</span>
+            <div class="mosaic-legend">
+              <span><i class="legend-sq sq-verified"></i> Cryptographically verified</span>
+              <span><i class="legend-sq sq-absent"></i> No provenance published</span>
+              <span><i class="legend-sq sq-error"></i> Fetch error</span>
+            </div>
+          </div>
+        </div>
+        <div id="survey-mosaic-grids" class="mosaic-sections"></div>
+        <div id="survey-mosaic-inspector" class="mosaic-inspector">
+          <span class="muted small">Hover or tap any of the 800 tiles to see its rank, version, repository, and inspect it live.</span>
+        </div>
+      </div>
 
       <div class="survey-toolbar">
         <div class="filter-group" id="survey-eco-filter">
@@ -303,8 +324,8 @@
             <li><strong><code>npm audit signatures</code> (v11.21.2):</strong> 35/35 npm packages agreed (13 SLSA verified, 22 registry-signed only, 0 disagreements).</li>
             <li><strong>Official <code>pypi-attestations</code>:</strong> 7/7 matched on valid and tampered <code>sigstore@4.6.0</code> wheels and proofs.</li>
             <li><strong>Official <code>sigstore-js</code>:</strong> 7/8 matched on valid + 7 tamper modes. The 1 expected difference: <code>sigstore-js</code> does not compare npm's SHA-512 DSSE subject against tarball bytes (npm does that separately), while Provenance Lab checks it directly.</li>
-            <li><strong>Official <code>sigstore-conformance</code> (DSSE &amp; Rekor v2):</strong> 13/16 matched (including Rekor v2 Ed25519 checkpoints, <code>hashedrekord/v0.0.2</code> SHA-256 &amp; SHA-384, and P-384 keys). All 3 mismatches are due to one unsupported feature: <strong>RFC 3161 TSA timestamps</strong>.</li>
-            <li><strong>Offline CI suite (<code>npm test</code>):</strong> 17/17 offline fixture tests pass with network access disabled.</li>
+            <li><strong>Official <code>sigstore-conformance</code> (DSSE &amp; Rekor v2):</strong> <strong>16/16 matched</strong> on all applicable keyless Fulcio DSSE cases (including Rekor v2 Ed25519 checkpoints, <code>hashedrekord/v0.0.2</code> SHA-256 &amp; SHA-384, P-384 ephemeral keys, and <strong>RFC 3161 TSA timestamps</strong>). Out of 80 total suite directories, 63 non-DSSE <code>messageSignature</code> blob cases and 1 malformed-JSON fixture are excluded.</li>
+            <li><strong>Offline CI suite (<code>npm test</code>):</strong> 27/27 offline fixture, regression & fuzz tests pass with network access disabled.</li>
           </ul>
         </article>
 
@@ -314,7 +335,7 @@
           <pre class="code-box"><code>node cli/provenance-lab.mjs npm react@19.3.1
 node cli/provenance-lab.mjs pypi sigstore@4.6.0
 node cli/provenance-lab.mjs npm vite@8.4.6 --tamper tarball
-npm test             # 17 offline fixture tests
+npm test             # 27 offline fixture & fuzz tests
 npm run refresh-trust # refresh bundled keys</code></pre>
         </article>
 
@@ -329,7 +350,7 @@ npm run refresh-trust # refresh bundled keys</code></pre>
             <div>
               <ul class="plain-list">
                 <li><strong>Origin, not safety:</strong> Provenance proves which commit and workflow built a file. It does not check code for bugs or backdoors.</li>
-                <li><strong>RFC 3161 timestamps unsupported:</strong> Rekor v2 bundles that rely on RFC 3161 TSA timestamps instead of Rekor <code>integratedTime</code> are reported as couldn't check, never passed.</li>
+                <li><strong>Scope of cryptographic checks:</strong> Verifies keyless Fulcio X.509 DSSE attestations (including RFC 3161 TSA timestamps in Rekor v2 bundles). Non-DSSE blob signatures (<code>messageSignature</code>) and detached public keys are outside scope.</li>
                 <li><strong>Stale or unknown keys:</strong> If npm or Sigstore rotates keys after our bundle date, those steps report <em>Couldn't check</em> (never <em>Broken</em>) until trust roots are refreshed.</li>
               </ul>
             </div>

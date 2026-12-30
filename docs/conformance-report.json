@@ -1,280 +1,134 @@
 {
-  "measuredAt": "2026-12-30T14:20:40.140Z",
+  "measuredAt": "2026-12-30T14:45:52.449Z",
   "sigstoreConformance": {
-    "total": 16,
-    "matched": 13,
-    "mismatches": [
-      {
-        "case": "intoto-tsa-timestamp-outside-cert-validity_fail",
-        "expected": "fail",
-        "actual": "pass",
-        "agreed": false,
-        "unsupported": null,
-        "reason": null
-      },
-      {
-        "case": "rekor2-dsse-happy-path",
-        "expected": "pass",
-        "actual": "fail",
-        "agreed": false,
-        "unsupported": "rfc3161_tsa_timestamp",
-        "reason": "Unsupported: Rekor v2 bundle relies on RFC 3161 TSA timestamp (not yet implemented in pure-WebCrypto core)"
-      },
-      {
-        "case": "rekor2-dsse-sha256-subject-ephemeral-p384-key",
-        "expected": "pass",
-        "actual": "fail",
-        "agreed": false,
-        "unsupported": "rfc3161_tsa_timestamp",
-        "reason": "Unsupported: Rekor v2 bundle relies on RFC 3161 TSA timestamp (not yet implemented in pure-WebCrypto core)"
-      }
-    ],
+    "suiteTotalDirs": 80,
+    "applicableTotal": 16,
+    "matched": 16,
+    "mismatches": 0,
+    "excluded": {
+      "messageSignatureCount": 63,
+      "malformedJson": [
+        "bundle-malformed-json_fail"
+      ],
+      "detachedPublicKey": [],
+      "noBundleFile": [],
+      "reason": "Provenance Lab verifies keyless Fulcio X.509 DSSE attestations (npm SLSA and PyPI PEP 740). The 63 non-DSSE messageSignature blob-signing cases and 1 intentionally malformed JSON fixture (bundle-malformed-json_fail) are excluded."
+    },
     "cases": [
       {
-        "case": "dsse-invalid-sig_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "dsse-invalid-sig_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "DSSE: DSSE signature did not verify against the expected public key over the PAE"
       },
       {
-        "case": "dsse-mismatch-envelope_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "dsse-mismatch-envelope_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Rekor DSSE entry payloadHash does not match DSSE envelope payload"
       },
       {
-        "case": "dsse-mismatch-sig_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "dsse-mismatch-sig_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Rekor DSSE entry signature does not match DSSE envelope signature"
       },
       {
-        "case": "dsse-sha256-subject-ephemeral-p384-key",
-        "expected": "pass",
-        "actual": "pass",
-        "agreed": true,
-        "unsupported": null,
+        "name": "dsse-sha256-subject-ephemeral-p384-key",
+        "expectedPass": true,
+        "actualPass": true,
+        "matched": true,
         "reason": null
       },
       {
-        "case": "happy-path-intoto-in-dsse-v3",
-        "expected": "pass",
-        "actual": "pass",
-        "agreed": true,
-        "unsupported": null,
+        "name": "happy-path-intoto-in-dsse-v3",
+        "expectedPass": true,
+        "actualPass": true,
+        "matched": true,
         "reason": null
       },
       {
-        "case": "intoto-expired-certificate_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
-        "reason": "X509: Signing time (2023-02-01T00:00:00.000Z) is outside leaf certificate validity window (2030-01-01T00:00:00.000Z to 2030-01-01T00:10:00.000Z)"
+        "name": "intoto-expired-certificate_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
+        "reason": "X509 (rekor): Signing time (2023-02-01T00:00:00.000Z) is outside leaf certificate validity window (2030-01-01T00:00:00.000Z to 2030-01-01T00:10:00.000Z)"
       },
       {
-        "case": "intoto-log-entry-mismatch_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "intoto-log-entry-mismatch_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Rekor intoto entry signature does not match DSSE envelope signature"
       },
       {
-        "case": "intoto-missing-inclusion-proof_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "intoto-missing-inclusion-proof_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Transparency log entry missing inclusionProof"
       },
       {
-        "case": "intoto-set-outside-signing-cert-validity_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
-        "reason": "X509: Signing time (2023-02-02T00:00:00.000Z) is outside leaf certificate validity window (2023-02-01T00:00:00.000Z to 2023-02-01T00:10:00.000Z)"
+        "name": "intoto-set-outside-signing-cert-validity_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
+        "reason": "X509 (rekor): Signing time (2023-02-02T00:00:00.000Z) is outside leaf certificate validity window (2023-02-01T00:00:00.000Z to 2023-02-01T00:10:00.000Z)"
       },
       {
-        "case": "intoto-tsa-timestamp-outside-cert-validity_fail",
-        "expected": "fail",
-        "actual": "pass",
-        "agreed": false,
-        "unsupported": null,
+        "name": "intoto-tsa-timestamp-outside-cert-validity_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
+        "reason": "X509 (rfc3161): Signing time (2023-02-02T00:00:00.000Z) is outside leaf certificate validity window (2023-02-01T00:00:00.000Z to 2023-02-01T00:10:00.000Z)"
+      },
+      {
+        "name": "intoto-with-custom-trust-root",
+        "expectedPass": true,
+        "actualPass": true,
+        "matched": true,
         "reason": null
       },
       {
-        "case": "intoto-with-custom-trust-root",
-        "expected": "pass",
-        "actual": "pass",
-        "agreed": true,
-        "unsupported": null,
+        "name": "rekor2-dsse-happy-path",
+        "expectedPass": true,
+        "actualPass": true,
+        "matched": true,
         "reason": null
       },
       {
-        "case": "rekor2-dsse-happy-path",
-        "expected": "pass",
-        "actual": "fail",
-        "agreed": false,
-        "unsupported": "rfc3161_tsa_timestamp",
-        "reason": "Unsupported: Rekor v2 bundle relies on RFC 3161 TSA timestamp (not yet implemented in pure-WebCrypto core)"
-      },
-      {
-        "case": "rekor2-dsse-invalid-sig_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "rekor2-dsse-invalid-sig_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "DSSE: DSSE signature did not verify against the expected public key over the PAE"
       },
       {
-        "case": "rekor2-dsse-mismatch-envelope_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "rekor2-dsse-mismatch-envelope_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Rekor v2 hashedrekord digest does not match SHA2_256(DSSE PAE)"
       },
       {
-        "case": "rekor2-dsse-mismatch-sig_fail",
-        "expected": "fail",
-        "actual": "fail",
-        "agreed": true,
-        "unsupported": null,
+        "name": "rekor2-dsse-mismatch-sig_fail",
+        "expectedPass": false,
+        "actualPass": false,
+        "matched": true,
         "reason": "Rekor: Rekor v2 hashedrekord signature does not match DSSE envelope signature"
       },
       {
-        "case": "rekor2-dsse-sha256-subject-ephemeral-p384-key",
-        "expected": "pass",
-        "actual": "fail",
-        "agreed": false,
-        "unsupported": "rfc3161_tsa_timestamp",
-        "reason": "Unsupported: Rekor v2 bundle relies on RFC 3161 TSA timestamp (not yet implemented in pure-WebCrypto core)"
+        "name": "rekor2-dsse-sha256-subject-ephemeral-p384-key",
+        "expectedPass": true,
+        "actualPass": true,
+        "matched": true,
+        "reason": null
       }
     ]
   },
-  "sigstoreJs": {
-    "total": 8,
-    "matched": 7,
-    "cases": [
-      {
-        "mode": "valid",
-        "labOk": true,
-        "officialOk": true,
-        "agreed": true,
-        "officialErr": null
-      },
-      {
-        "mode": "tarball",
-        "labOk": false,
-        "officialOk": true,
-        "agreed": false,
-        "officialErr": null
-      },
-      {
-        "mode": "dssePayload",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "DSSE payload hash mismatch"
-      },
-      {
-        "mode": "dsseSignature",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "tlog entry signature mismatch"
-      },
-      {
-        "mode": "certificate",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Failed to verify certificate chain"
-      },
-      {
-        "mode": "merkleHash",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "calculated root hash does not match inclusion proof"
-      },
-      {
-        "mode": "checkpoint",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "invalid checkpoint signature"
-      },
-      {
-        "mode": "subject",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "DSSE payload hash mismatch"
-      }
-    ]
-  },
-  "pypiAttestations": {
-    "total": 7,
-    "matched": 7,
-    "cases": [
-      {
-        "mode": "valid",
-        "labOk": true,
-        "officialOk": true,
-        "agreed": true,
-        "officialErr": null
-      },
-      {
-        "mode": "tarball",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: subject does not match distribution digest"
-      },
-      {
-        "mode": "dssePayload",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: DSSE: invalid signature"
-      },
-      {
-        "mode": "dsseSignature",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: DSSE: invalid signature"
-      },
-      {
-        "mode": "certificate",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: failed to build timestamp certificate chain: validation failed: candi"
-      },
-      {
-        "mode": "merkleHash",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: invalid log entry: inclusion proof contains invalid root hash: expect"
-      },
-      {
-        "mode": "checkpoint",
-        "labOk": false,
-        "officialOk": false,
-        "agreed": true,
-        "officialErr": "Verification failed: invalid log entry: checkpoint: invalid signature: keyring: invalid si"
-      }
-    ]
-  }
+  "sigstoreJsComparison": null,
+  "pypiAttestationsComparison": null
 }

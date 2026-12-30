@@ -305,7 +305,19 @@ function renderPassport(res) {
   if (res.rekor?.rekorSearchUrl) {
     links.push('<a href="' + esc(res.rekor.rekorSearchUrl) + '" target="_blank" rel="noopener noreferrer">Public log entry ↗</a>');
   }
-  $("plain-links").innerHTML = links.join("");
+    $("plain-links").innerHTML = links.join("");
+  const rcBar = $("repo-comparison-bar");
+  if (rcBar) {
+    const rc = res.repoComparison;
+    if (rc && rc.status && rc.status !== "none" && rc.note) {
+      rcBar.className = "repo-comp-bar comp-" + rc.status;
+      const prefix = rc.status === "match" ? "Declared repo: " : rc.status === "different" ? "Repo note: " : "Repo metadata: ";
+      rcBar.innerHTML = "<strong>" + prefix + "</strong>" + esc(rc.note);
+    } else {
+      rcBar.className = "repo-comp-bar hidden";
+      rcBar.innerHTML = "";
+    }
+  }
 
   // Tamper button state
   const tamperBtn = $("tamper-one-byte-btn");
@@ -449,7 +461,7 @@ function renderStepDetail(res, stepId) {
       extra += renderRawDrawer("Technical: All Fulcio X.509 certificate extensions", JSON.stringify(d.rawExtensions, null, 2));
     }
   } else if (step.id === "fulcio_chain") {
-    if (d.signingTime) kv.push(["Verified Signing Time (from Rekor)", d.signingTime, "match"]);
+    if (d.signingTime) kv.push(["Verified Signing Time (" + (d.timestampSource === "rfc3161_tsa" ? "RFC 3161 TSA" : "Rekor") + ")", d.signingTime, "match"]);
     if (d.leafNotBefore) kv.push(["Certificate Valid Window", d.leafNotBefore + " → " + d.leafNotAfter]);
     if (d.fingerprintSha256) kv.push(["Leaf Certificate SHA-256", d.fingerprintSha256]);
     if (d.chain?.length) {
@@ -471,7 +483,14 @@ function renderStepDetail(res, stepId) {
     if (res.statement) extra += renderRawDrawer("Technical: Decoded in-toto statement JSON", JSON.stringify(res.statement, null, 2));
   } else if (step.id === "rekor_proof") {
     if (d.logVersion) kv.push(["Public Transparency Log", d.logVersion + " · " + d.logBaseUrl]);
-    if (d.logIndex != null) kv.push(["Log Entry / Tree Size", "#" + Number(d.logIndex).toLocaleString() + " of " + Number(d.treeSize).toLocaleString()]);
+    if (d.shardLeafIndex != null && d.treeSize != null) {
+      kv.push(["Shard Leaf Index / Tree Size", "#" + Number(d.shardLeafIndex).toLocaleString() + " of " + Number(d.treeSize).toLocaleString()]);
+    } else if (d.logIndex != null && d.treeSize != null) {
+      kv.push(["Shard Leaf Index / Tree Size", "#" + Number(d.logIndex).toLocaleString() + " of " + Number(d.treeSize).toLocaleString()]);
+    }
+    if (d.globalLogIndex != null && d.globalLogIndex !== d.shardLeafIndex) {
+      kv.push(["Global Log Index (across all shards)", "#" + Number(d.globalLogIndex).toLocaleString()]);
+    }
     if (d.integratedTimeIso) kv.push(["Log Timestamp", d.integratedTimeIso]);
     if (d.checkpoint?.origin) kv.push(["Signed Checkpoint", d.checkpoint.origin + " (" + d.checkpoint.algorithm + ")", d.checkpoint.ok ? "match" : "mismatch"]);
     if (d.merkle?.computedRootHex) kv.push(["Computed Merkle Root", d.merkle.computedRootHex, d.merkle.ok ? "match" : "mismatch"]);
@@ -530,25 +549,43 @@ async function handleLoadHistory() {
   $("history-list").innerHTML = '<p class="muted small">Fetching recent releases…</p>';
 
   try {
-    const hist = await fetchProvenanceHistory(state.result.ecosystem, state.result.name, 12);
+    const hist = await fetchProvenanceHistory(state.result.ecosystem, state.result.name, 14);
+    const scopeEl = $("history-scope");
+    if (scopeEl) {
+      scopeEl.innerHTML =
+        "Checked " + hist.checkedCount + " recent releases chronologically by release line. " +
+        "<strong>" + hist.verifiedCount + "/" + hist.withProvenanceCount + "</strong> provenance bundles cryptographically verified (DSSE + Fulcio + Rekor; file download skipped for speed).";
+    }
     $("history-notices").innerHTML = hist.notices
       .map((n) => '<div class="history-notice">' + esc(n.text) + "</div>")
       .join("");
 
     $("history-list").innerHTML = hist.rows
-      .map(
-        (r) =>
+      .map((r) => {
+        const badgeCls = !r.hasProvenance
+          ? "badge-neutral"
+          : r.verified === true
+          ? "badge-verified"
+          : "badge-failed";
+        const badgeTxt = !r.hasProvenance
+          ? "No proof"
+          : r.verified === true
+          ? "Verified"
+          : "Verify failed";
+        return (
           '<div class="history-row">' +
           '<div>' +
           '<button type="button" class="hist-pick" data-ver="' + esc(r.version) + '">' + esc(r.version) + "</button>" +
+          '<span class="history-line-tag">' + esc(r.line || "") + "</span>" +
           '<span class="muted tiny" style="margin-left:6px;">' + esc(formatDateFriendly(r.publishedAt)) + "</span>" +
           (r.changeNote ? '<span class="history-change">' + esc(r.changeNote) + "</span>" : "") +
           "</div>" +
-          '<span class="badge ' + (r.hasProvenance ? "badge-verified" : "badge-neutral") + '">' +
-          (r.hasProvenance ? "Has proof" : "No proof") +
+          '<span class="badge ' + badgeCls + '" title="' + esc(r.verifyError || (r.verified ? "Cryptographically verified (DSSE + Fulcio + Rekor)" : "No provenance published")) + '">' +
+          badgeTxt +
           "</span>" +
           "</div>"
-      )
+        );
+      })
       .join("");
 
     $("history-list").querySelectorAll(".hist-pick").forEach((b) => {
@@ -579,6 +616,7 @@ async function loadSurvey() {
     $("survey-date").textContent = state.surveyData.measuredAt.slice(0, 10);
     $("survey-method").textContent = "Method: " + state.surveyData.method;
     renderSurveySummary();
+    renderSurveyMosaic();
     renderSurveyTable();
   } catch (e) {
     $("survey-cards").innerHTML = '<p class="muted">Could not load survey dataset: ' + esc(e.message) + "</p>";
@@ -605,6 +643,106 @@ function renderSurveySummary() {
     '<div class="small muted">Published PEP 740: <strong>' + s.pypi.published + "</strong> · Cryptographically verified by us: <strong>" + s.pypi.verified + "</strong> · Absent: " + s.pypi.absent + " · Errors: " + s.pypi.errors + "</div>" +
     '<div class="tiny muted" style="margin-top:4px;">Source: <a href="' + esc(state.surveyData.sources.pypi.url) + '" target="_blank" rel="noopener noreferrer">hugovk/top-pypi-packages</a> (updated ' + esc(String(state.surveyData.sources.pypi.sourceLastUpdate || "").slice(0, 10)) + ")</div>" +
     "</div>";
+}
+
+
+function updateSurveyUrlHash() {
+  const params = new URLSearchParams();
+  if (state.surveyEco !== "all") params.set("eco", state.surveyEco);
+  if (state.surveyStatus !== "all") params.set("status", state.surveyStatus);
+  if ((state.surveyQuery || "").trim()) params.set("q", (state.surveyQuery || "").trim());
+  const qs = params.toString();
+  history.replaceState(null, "", qs ? "#survey?" + qs : "#survey");
+}
+
+function showMosaicPackage(r) {
+  const insp = $("survey-mosaic-inspector");
+  if (!insp || !r) return;
+  const statusBadge = r.error
+    ? '<span class="badge badge-failed">Error</span>'
+    : r.cryptographicallyVerified
+    ? '<span class="badge badge-verified">Verified</span>'
+    : '<span class="badge badge-neutral">No proof</span>';
+  insp.innerHTML =
+    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;">' +
+    '<span class="reg-tag">' + r.eco.toUpperCase() + ' #' + r.rank + '</span>' +
+    '<strong class="mono">' + esc(r.name) + (r.version ? '@' + esc(r.version) : '') + '</strong>' +
+    statusBadge +
+    (r.repo ? '<span class="mono muted small">' + esc(r.repo) + '</span>' : '') +
+    '</div>' +
+    '<button type="button" class="btn-secondary small-btn" id="mosaic-inspect-btn">Inspect live →</button>';
+  $("mosaic-inspect-btn")?.addEventListener("click", () => {
+    setEcosystem(r.eco);
+    state.spec = r.name + (r.version ? "@" + r.version : "");
+    state.tamperActive = false;
+    state.pypiFilename = null;
+    state.pypiLocalBytes = null;
+    $("pkg-input").value = state.spec;
+    switchView("inspect");
+    runVerification();
+  });
+}
+
+function renderSurveyMosaic() {
+  const host = $("survey-mosaic-grids");
+  if (!host || !state.surveyData) return;
+  const q = (state.surveyQuery || "").trim().toLowerCase();
+  const npmList = (state.surveyData.npm || []).map((r, i) => ({ ...r, eco: "npm", rank: i + 1 }));
+  const pypiList = (state.surveyData.pypi || []).map((r, i) => ({ ...r, eco: "pypi", rank: i + 1 }));
+
+  const matchesFilter = (r) => {
+    if (state.surveyEco !== "all" && r.eco !== state.surveyEco) return false;
+    if (state.surveyStatus === "verified" && !r.cryptographicallyVerified) return false;
+    if (state.surveyStatus === "absent" && r.attestationPublished) return false;
+    if (q && !(r.name.toLowerCase().includes(q) || (r.repo || "").toLowerCase().includes(q) || (r.workflow || "").toLowerCase().includes(q))) return false;
+    return true;
+  };
+
+  const buildSection = (title, sub, list, gridCls) => {
+    const tiles = list
+      .map((r, idx) => {
+        const stCls = r.error ? "tile-error" : r.cryptographicallyVerified ? "tile-verified" : "tile-absent";
+        const dimCls = matchesFilter(r) ? "" : " tile-dim";
+        const label = r.eco + " #" + r.rank + " " + r.name + (r.version ? "@" + r.version : "") + " — " + (r.cryptographicallyVerified ? "Verified" : "No provenance");
+        return '<button type="button" class="mosaic-tile ' + stCls + dimCls + '" data-eco="' + r.eco + '" data-idx="' + idx + '" aria-label="' + esc(label) + '" title="' + esc(label) + '"></button>';
+      })
+      .join("");
+    return (
+      '<div class="mosaic-section">' +
+      '<div class="mosaic-sec-title"><span>' + title + '</span><span class="mono muted tiny">' + sub + '</span></div>' +
+      '<div class="mosaic-grid ' + gridCls + '">' + tiles + '</div>' +
+      '</div>'
+    );
+  };
+
+  const s = state.surveyData.summary;
+  host.innerHTML =
+    buildSection("Top 500 npm", s.npm.verified + "/500 verified (" + ((s.npm.verified / s.npm.total) * 100).toFixed(1) + "%)", npmList, "") +
+    buildSection("Top 300 PyPI", s.pypi.verified + "/300 verified (" + ((s.pypi.verified / s.pypi.total) * 100).toFixed(1) + "%)", pypiList, "pypi-grid");
+
+  host.querySelectorAll(".mosaic-tile").forEach((btn) => {
+    const getRow = () => (btn.dataset.eco === "npm" ? npmList : pypiList)[Number(btn.dataset.idx)];
+    btn.addEventListener("mouseenter", () => showMosaicPackage(getRow()));
+    btn.addEventListener("focus", () => showMosaicPackage(getRow()));
+    btn.addEventListener("click", () => {
+      host.querySelectorAll(".tile-active").forEach((el) => el.classList.remove("tile-active"));
+      btn.classList.add("tile-active");
+      showMosaicPackage(getRow());
+    });
+  });
+
+  // Update plain-language headline finding with exact date & counts
+  const dateStr = (state.surveyData.measuredAt || "2026-12-30").slice(0, 10);
+  const npmPct = ((s.npm.verified / s.npm.total) * 100).toFixed(1);
+  const pypiPct = ((s.pypi.verified / s.pypi.total) * 100).toFixed(1);
+  const hl = $("survey-headline-finding");
+  if (hl) {
+    hl.innerHTML =
+      'On <span id="survey-date" class="mono">' + esc(dateStr) + "</span>, " +
+      "<strong>" + s.npm.verified + " of these top " + s.npm.total + " npm packages (" + npmPct + "%)</strong> and " +
+      "<strong>" + s.pypi.verified + " of these top " + s.pypi.total + " PyPI packages (" + pypiPct + "%)</strong> " +
+      "had cryptographically verified build provenance.";
+  }
 }
 
 function renderSurveyTable() {
@@ -854,8 +992,8 @@ async function loadTrustAndTesting() {
     $("testing-metrics").innerHTML =
       statCard("800", "Packages surveyed (500 npm + 300 PyPI)") +
       statCard("35 / 35", "Agreement with npm audit signatures") +
-      statCard("7 / 7", "Agreement with pypi-attestations") +
-      statCard("17 / 17", "Offline CI fixture tests passing");
+      statCard("16 / 16", "sigstore-conformance (DSSE + Rekor v2)") +
+      statCard("27 / 27", "Offline CI fixture & fuzz tests");
   } catch { /* non-fatal */ }
 }
 
@@ -943,7 +1081,9 @@ function wireEvents() {
       state.surveyEco = b.dataset.eco;
       state.surveyPage = 0;
       document.querySelectorAll("#survey-eco-filter .pill-btn").forEach((x) => x.classList.toggle("active", x === b));
+      renderSurveyMosaic();
       renderSurveyTable();
+      updateSurveyUrlHash();
     });
   });
 
@@ -952,14 +1092,26 @@ function wireEvents() {
       state.surveyStatus = b.dataset.status;
       state.surveyPage = 0;
       document.querySelectorAll("#survey-status-filter .pill-btn").forEach((x) => x.classList.toggle("active", x === b));
+      renderSurveyMosaic();
       renderSurveyTable();
+      updateSurveyUrlHash();
     });
   });
 
+  $("survey-copy-link-btn")?.addEventListener("click", async () => {
+    updateSurveyUrlHash();
+    try {
+      await navigator.clipboard.writeText(location.href);
+      $("survey-copy-link-btn").textContent = "Link copied!";
+      setTimeout(() => ($("survey-copy-link-btn").textContent = "Copy view link"), 1400);
+    } catch {}
+  });
   $("survey-search").addEventListener("input", (e) => {
     state.surveyQuery = e.target.value;
     state.surveyPage = 0;
+    renderSurveyMosaic();
     renderSurveyTable();
+    updateSurveyUrlHash();
   });
 
   // Lockfile controls

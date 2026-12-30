@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { verifyDsseSignature } from "../web/core/dsse.js";
 import { verifyRekorEntry } from "../web/core/rekor.js";
+import { verifyRfc3161Timestamp } from "../web/core/tsa.js";
 import { parseX509Certificate, verifyFulcioChain } from "../web/core/x509.js";
 import { loadTrustRoots } from "../web/core/trust-loader.js";
 import { verifyNpmPackage } from "../web/core/verify-npm.js";
@@ -54,18 +55,21 @@ async function verifySigstoreDsseBundle(bundle, trustedRoot, artifactBytes = nul
   const rekorRes = await verifyRekorEntry(tlogEntry, dsse, trustedRoot);
   if (!rekorRes.ok) return { ok: false, reason: "Rekor: " + rekorRes.reason };
 
-  // Check signing time: Rekor v1 has integratedTime; Rekor v2 uses RFC 3161 TSA timestamp (which we do not verify yet!)
+  // Determine signing time: Rekor v1 integratedTime or verified RFC 3161 TSA timestamp (Rekor v2)
   let signingTime = rekorRes.integratedTime;
+  let timestampSource = signingTime ? "rekor_integrated_time" : null;
   if (!signingTime) {
-    // Check if RFC3161 timestamp is present — note if unsupported
-    const hasTsa = Boolean(vm.timestampVerificationData?.rfc3161Timestamps?.length);
-    return {
-      ok: false,
-      unsupported: hasTsa ? "rfc3161_tsa_timestamp" : null,
-      reason: hasTsa
-        ? "Unsupported: Rekor v2 bundle relies on RFC 3161 TSA timestamp (not yet implemented in pure-WebCrypto core)"
-        : "Missing verified signing timestamp (neither integratedTime nor TSA)",
-    };
+    const rfcTs = vm.timestampVerificationData?.rfc3161Timestamps?.[0]?.signedTimestamp;
+    const sigB64 = dsse.signatures?.[0]?.sig;
+    if (rfcTs && sigB64) {
+      const tsa = await verifyRfc3161Timestamp(rfcTs, base64ToBytes(sigB64), trustedRoot);
+      if (!tsa.ok) return { ok: false, reason: "TSA: " + tsa.reason };
+      signingTime = tsa.genTime;
+      timestampSource = "rfc3161_tsa";
+    }
+  }
+  if (!signingTime) {
+    return { ok: false, reason: "Missing verified signing timestamp (neither integratedTime nor RFC 3161 TSA)" };
   }
 
   // 3. Fulcio chain at signingTime

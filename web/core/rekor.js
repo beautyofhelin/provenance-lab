@@ -363,11 +363,15 @@ export async function verifyRekorEntry(tlogEntry, dsseEnvelope, trustedRoot) {
     ? new Date(integratedTimeSec * 1000)
     : null;
 
+  const globalLogIndex = Number(tlogEntry.logIndex);
+  const shardLeafIndex = Number(ip.logIndex ?? tlogEntry.logIndex);
   return {
     ok: true,
     logBaseUrl: tlogConfig.baseUrl,
     logVersion: tlogConfig.publicKey?.keyDetails === "PKIX_ED25519" ? "Rekor v2 (Ed25519)" : "Rekor v1 (ECDSA P-256)",
-    logIndex: Number(tlogEntry.logIndex),
+    logIndex: globalLogIndex,
+    globalLogIndex,
+    shardLeafIndex,
     treeSize: Number(ip.treeSize),
     integratedTime,
     integratedTimeIso: integratedTime ? integratedTime.toISOString() : null,
